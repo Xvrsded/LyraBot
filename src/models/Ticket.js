@@ -7,7 +7,11 @@ const TicketSchema = new mongoose.Schema({
     productName: { type: String, default: '' },
     orderId: { type: String, default: null }, // Associated Order ID (LB-XXXXXX)
     status: { type: String, enum: ['open', 'closed'], default: 'open' },
-    createdAt: { type: Date, default: Date.now }
+    createdAt: { type: Date, default: Date.now },
+    closedAt: { type: Date, default: null },
+    reopenedAt: { type: Date, default: null },
+    originalParentId: { type: String, default: null },
+    archivedAt: { type: Date, default: null }
 });
 
 TicketSchema.index({ ownerId: 1, productName: 1, status: 1 });

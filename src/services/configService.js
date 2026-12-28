@@ -317,7 +317,7 @@ class ConfigService {
 
     async updateGigRates(globalRate, indoRate, author = 'System', userId = null) {
         const config = await this.getGlobalConfig(true);
-        const oldRates = { global: config.gigRateGlobal || config.gigRate || 90, indo: config.gigRateIndo || config.gigRate || 90 };
+        const oldRates = { global: config.gigRateGlobal || config.gigRate || 90, indo: config.gigRateIndo || config.gigRate || 95 };
 
         config.gigRateGlobal = globalRate;
         config.gigRateIndo = indoRate;

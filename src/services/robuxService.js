@@ -286,7 +286,7 @@ async function syncGigPanel(client) {
         const configService = require('./configService');
         const config = await configService.getGlobalConfig();
         const globalRate = config.gigRateGlobal || config.gigRate || 90;
-        const indoRate = config.gigRateIndo || config.gigRate || 90;
+        const indoRate = config.gigRateIndo || config.gigRate || 95;
         const brandingName = await settingsService.get('branding_name', 'LyraBlox');
         
         const embed = new EmbedBuilder()
@@ -311,12 +311,13 @@ async function syncGigPanel(client) {
 
         const row = new ActionRowBuilder().addComponents(
             new ButtonBuilder().setCustomId('gig_order_global').setLabel('🌐 GIG Reg Global').setStyle(ButtonStyle.Success),
-            new ButtonBuilder().setCustomId('gig_order_indo').setLabel('🇮🇩 GIG Reg Indo').setStyle(ButtonStyle.Success)
+            new ButtonBuilder().setCustomId('gig_order_indo').setLabel('🇮🇩 GIG Reg Indo').setStyle(ButtonStyle.Success),
+            new ButtonBuilder().setCustomId('gig_check_price').setLabel('💰 Cek Harga').setStyle(ButtonStyle.Secondary)
         );
 
         try {
             const messages = await channel.messages.fetch({ limit: 50 });
-            const gigButtonIds = new Set(['gig_order_now', 'gig_order_global', 'gig_order_indo']);
+            const gigButtonIds = new Set(['gig_order_now', 'gig_order_global', 'gig_order_indo', 'gig_check_price']);
             const oldMessages = messages.filter(m =>
                 m.author.id === client.user.id &&
                 m.components.some(r => r.components.some(c => gigButtonIds.has(c.customId)))

@@ -15,6 +15,7 @@ const { getStoreSetting, buildDashboardMessage } = require('../services/storeSer
 const activeClosures = new Set();
 const fs = require('fs');
 const path = require('path');
+const TICKET_ARCHIVE_CATEGORY_ID = '1587059843619885076';
 
 async function createQrAttachment() {
     const configService = require('../services/configService');
@@ -56,6 +57,135 @@ function buildReviewPanel(orderId) {
         .setDescription('Bagaimana pengalaman Anda berbelanja di LyraBlox?\n\nSilakan berikan rating Anda di bawah ini! 💖')
         .setColor('#ffd700');
     return { embeds: [embed], components: [row] };
+}
+
+async function archiveTicketChannel(channel, guild) {
+    const ticket = await Ticket.findOne({ ticketId: channel.id });
+    if (!ticket) throw new Error('Ticket tidak ditemukan di database.');
+
+    const archiveCategoryId = TICKET_ARCHIVE_CATEGORY_ID;
+    const archiveCategory = archiveCategoryId
+        ? await guild.channels.fetch(archiveCategoryId).catch(() => null)
+        : null;
+
+    const staffRoleId = await settingsService.get('staff_role_id');
+    const adminRoleId = await settingsService.get('admin_role_id');
+    const ownerRoleId = await settingsService.get('owner_role_id');
+
+    await Ticket.findOneAndUpdate(
+        { ticketId: channel.id },
+        {
+            status: 'closed',
+            closedAt: new Date(),
+            archivedAt: new Date(),
+            originalParentId: ticket.originalParentId || channel.parentId || null
+        }
+    );
+
+    if (!channel.name.endsWith(' (ARSIP)')) {
+        const archivedName = `${channel.name} (ARSIP)`.slice(0, 100);
+        await channel.setName(archivedName).catch(() => {});
+    }
+    if (archiveCategory) {
+        await channel.setParent(archiveCategory.id, { lockPermissions: false }).catch(() => {});
+    }
+
+    const permissionOverwrites = [
+        { id: guild.roles.everyone.id, deny: ['ViewChannel', 'SendMessages', 'ReadMessageHistory'] },
+        { id: guild.members.me.id, allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory', 'ManageChannels'] }
+    ];
+    if (ticket.ownerId) {
+        permissionOverwrites.push({
+            id: ticket.ownerId,
+            allow: ['ViewChannel', 'ReadMessageHistory'],
+            deny: ['SendMessages']
+        });
+    }
+    for (const roleId of [staffRoleId, adminRoleId, ownerRoleId]) {
+        if (roleId) {
+            permissionOverwrites.push({
+                id: roleId,
+                allow: ['ViewChannel', 'ReadMessageHistory'],
+                deny: ['SendMessages']
+            });
+        }
+    }
+    await channel.permissionOverwrites.set(permissionOverwrites).catch(() => {});
+
+    const reopenRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId('ticket_reopen')
+            .setLabel('Buka Kembali Ticket')
+            .setEmoji('🔓')
+            .setStyle(ButtonStyle.Primary)
+    );
+    await channel.send({
+        embeds: [new EmbedBuilder()
+            .setTitle('🔒 Ticket Ditutup')
+            .setDescription('Ticket ini telah dipindahkan ke arsip. Isi chat tetap tersedia, dan staf dapat membukanya kembali.')
+            .setColor('#ff0000')],
+        components: [reopenRow]
+    }).catch(() => {});
+}
+
+async function reopenTicketChannel(channel, guild) {
+    const ticket = await Ticket.findOne({ ticketId: channel.id });
+    if (!ticket) throw new Error('Ticket tidak ditemukan di database.');
+
+    const staffRoleId = await settingsService.get('staff_role_id');
+    const adminRoleId = await settingsService.get('admin_role_id');
+    const ownerRoleId = await settingsService.get('owner_role_id');
+    const targetCategoryId = ticket.originalParentId
+        || await settingsService.get('global_ticket_category_id')
+        || await settingsService.get('channels.ticketArchive');
+    const targetCategory = targetCategoryId
+        ? await guild.channels.fetch(targetCategoryId).catch(() => null)
+        : null;
+
+    if (channel.name.endsWith(' (ARSIP)')) {
+        await channel.setName(channel.name.slice(0, -' (ARSIP)'.length)).catch(() => {});
+    }
+    if (targetCategory) {
+        await channel.setParent(targetCategory.id, { lockPermissions: false }).catch(() => {});
+    }
+
+    const permissionOverwrites = [
+        { id: guild.roles.everyone.id, deny: ['ViewChannel', 'SendMessages', 'ReadMessageHistory'] },
+        { id: guild.members.me.id, allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory', 'ManageChannels'] }
+    ];
+    if (ticket.ownerId) {
+        permissionOverwrites.push({
+            id: ticket.ownerId,
+            allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory']
+        });
+    }
+    for (const roleId of [staffRoleId, adminRoleId, ownerRoleId]) {
+        if (roleId) {
+            permissionOverwrites.push({
+                id: roleId,
+                allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory']
+            });
+        }
+    }
+    await channel.permissionOverwrites.set(permissionOverwrites).catch(() => {});
+
+    await Ticket.findOneAndUpdate(
+        { ticketId: channel.id },
+        { status: 'open', reopenedAt: new Date(), closedAt: null, archivedAt: null }
+    );
+
+    await channel.send({
+        embeds: [new EmbedBuilder()
+            .setTitle('🔓 Ticket Dibuka Kembali')
+            .setDescription('Ticket ini telah dibuka kembali oleh staf.')
+            .setColor('#00ff00')],
+        components: [new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+                .setCustomId('ticket_close')
+                .setLabel('Close Ticket')
+                .setStyle(ButtonStyle.Danger)
+        )]
+    }).catch(() => {});
 }
 
 async function createTicketFromSession(interaction, session, client) {
@@ -857,7 +987,7 @@ module.exports = {
                     .setCustomId('input_gig_rate_indo')
                     .setLabel('Rate GIG Reg Indo')
                     .setStyle(TextInputStyle.Short)
-                    .setValue((config.gigRateIndo || config.gigRate || 90).toString())
+                    .setValue((config.gigRateIndo || config.gigRate || 95).toString())
                     .setRequired(true);
 
                 modal.addComponents(
@@ -1369,6 +1499,30 @@ module.exports = {
             }
 
             // Order Gift In Game (GIG) Button Trigger
+            if (customId === 'gig_check_price') {
+                const modal = new ModalBuilder()
+                    .setCustomId('gig_modal_check_price')
+                    .setTitle('Cek Harga Gift In Game');
+
+                const amountInput = new TextInputBuilder()
+                    .setCustomId('gig_check_amount')
+                    .setLabel('Total Robux')
+                    .setPlaceholder('Contoh: 1500')
+                    .setStyle(TextInputStyle.Short)
+                    .setRequired(true);
+
+                modal.addComponents(
+                    new ActionRowBuilder().addComponents(amountInput)
+                );
+
+                try {
+                    return await interaction.showModal(modal);
+                } catch (e) {
+                    if (e.code === 10062 || e.code === 40060) return;
+                    logger.error('[InteractionCreate] Error opening GIG price check modal:', e);
+                }
+            }
+
             if (customId === 'gig_order_now' || customId === 'gig_order_global' || customId === 'gig_order_indo') {
                 const modal = new ModalBuilder()
                     .setCustomId(`gig_modal_order:${customId === 'gig_order_indo' ? 'indo' : 'global'}`)
@@ -1862,7 +2016,9 @@ module.exports = {
                     await Ticket.findOneAndUpdate({ ticketId: interaction.channel.id }, { status: 'closed' });
 
                     setTimeout(() => {
-                        interaction.channel.delete().catch(() => {});
+                        archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
+                            logger.error('[Ticket Archive] Failed to archive Vilog ticket:', err);
+                        });
                     }, 60000);
 
                 } catch (err) {
@@ -2068,7 +2224,9 @@ module.exports = {
                         await Ticket.findOneAndUpdate({ ticketId: interaction.channel.id }, { status: 'closed' });
 
                         setTimeout(() => {
-                            interaction.channel.delete().catch(() => {});
+                            archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
+                                logger.error('[Ticket Archive] Failed to archive order ticket:', err);
+                            });
                         }, 60000);
                     } else {
                         // Order telah dihapus secara atomic via findOneAndDelete di atas
@@ -2124,7 +2282,9 @@ module.exports = {
                         await Ticket.findOneAndUpdate({ ticketId: interaction.channel.id }, { status: 'closed' });
 
                         setTimeout(() => {
-                            interaction.channel.delete().catch(() => {});
+                            archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
+                                logger.error('[Ticket Archive] Failed to archive cancelled ticket:', err);
+                            });
                         }, 10000);
                     }
                 } catch (err) {
@@ -2247,6 +2407,40 @@ module.exports = {
                 });
             }
 
+            // Ticket Reopen (Staff Only)
+            if (customId === 'ticket_reopen') {
+                await interaction.deferUpdate();
+                const staffRoleId = await settingsService.get('staff_role_id');
+                const adminRoleId = await settingsService.get('admin_role_id');
+                const ownerRoleId = await settingsService.get('owner_role_id');
+                const member = interaction.member || await interaction.guild.members.fetch(interaction.user.id);
+                const isOwner = interaction.guild.ownerId === interaction.user.id;
+                const isAdmin = member.permissions.has('Administrator');
+                const isStaff = member.roles.cache.has(staffRoleId) ||
+                                member.roles.cache.has(adminRoleId) ||
+                                member.roles.cache.has(ownerRoleId) ||
+                                isOwner || isAdmin;
+
+                if (!isStaff) {
+                    return interaction.followUp({
+                        content: '❌ Hanya staf yang dapat membuka kembali ticket ini.',
+                        ephemeral: true
+                    });
+                }
+
+                try {
+                    await reopenTicketChannel(interaction.channel, interaction.guild);
+                    await interaction.editReply({ components: [] }).catch(() => {});
+                } catch (err) {
+                    logger.error('[Ticket Reopen] Failed to reopen ticket:', err);
+                    await interaction.followUp({
+                        content: '❌ Gagal membuka kembali ticket.',
+                        ephemeral: true
+                    }).catch(() => {});
+                }
+                return;
+            }
+
             // Ticket Close Confirmation
             if (customId === 'ticket_close') {
                 await interaction.deferReply({ ephemeral: true });
@@ -2351,7 +2545,9 @@ module.exports = {
                         
                         const channel = interaction.guild.channels.cache.get(channelId);
                         if (channel) {
-                            await channel.delete().catch(() => {});
+                            await archiveTicketChannel(channel, interaction.guild).catch(err => {
+                                logger.error('[Ticket Archive] Failed to archive closed ticket:', err);
+                            });
                         }
                     } else {
                         const updateEmbed = new EmbedBuilder()
@@ -3355,6 +3551,53 @@ module.exports = {
                 }
             }
 
+            // 2. Gift In Game (GIG) Price Check
+            if (customId === 'gig_modal_check_price') {
+                try {
+                    await interaction.deferReply({ ephemeral: true });
+                } catch (e) {
+                    if (e.code === 40060 || e.code === 10062) return;
+                    logger.error('[InteractionCreate] Error deferring GIG price check:', e);
+                }
+
+                try {
+                    const amountStr = interaction.fields.getTextInputValue('gig_check_amount');
+                    if (!/^\d+$/.test(amountStr) || parseInt(amountStr) <= 0) {
+                        return interaction.editReply('❌ Jumlah Robux tidak valid. Masukkan angka saja tanpa titik atau koma.');
+                    }
+
+                    const amount = parseInt(amountStr);
+                    const configService = require('../services/configService');
+                    const config = await configService.getGlobalConfig();
+                    const globalRate = config.gigRateGlobal || config.gigRate || 90;
+                    const indoRate = config.gigRateIndo || config.gigRate || 95;
+                    const globalPrice = Math.ceil(amount * globalRate / 500) * 500;
+                    const indoPrice = Math.ceil(amount * indoRate / 500) * 500;
+
+                    const resultEmbed = new EmbedBuilder()
+                        .setTitle('💰 Hasil Cek Harga Gamepass')
+                        .setDescription(
+                            `**Total Robux:** ${amount.toLocaleString('id-ID')} Robux\n\n` +
+                            `🌐 **REGION GLOBAL**\n` +
+                            `• Rate: Rp ${globalRate.toLocaleString('id-ID')} / Robux\n` +
+                            `• Total Harga: Rp ${globalPrice.toLocaleString('id-ID')}\n\n` +
+                            `🇮🇩 **REGION INDO**\n` +
+                            `• Rate: Rp ${indoRate.toLocaleString('id-ID')} / Robux\n` +
+                            `• Total Harga: Rp ${indoPrice.toLocaleString('id-ID')}\n\n` +
+                            `—\n` +
+                            `📌 Untuk melakukan pembelian, pilih tombol **GIG Region** yang sesuai.`
+                        )
+                        .setColor('#f43f5e')
+                        .setFooter({ text: 'LyraBlox • Perhitungan dibulatkan ke atas kelipatan Rp500' })
+                        .setTimestamp();
+
+                    return interaction.editReply({ embeds: [resultEmbed] });
+                } catch (err) {
+                    logger.error('[InteractionCreate] Error calculating GIG price:', err);
+                    return interaction.editReply('❌ Gagal menghitung harga. Silakan coba kembali.');
+                }
+            }
+
             // 2. Gift In Game (GIG) Modal Order Submission
             if (customId === 'gig_modal_order' || customId.startsWith('gig_modal_order:')) {
                 if (interaction.replied || interaction.deferred) return;
@@ -3384,7 +3627,7 @@ module.exports = {
                     const config = await configService.getGlobalConfig();
                     const gigRegion = customId.endsWith(':indo') ? 'indo' : 'global';
                     const rate = gigRegion === 'indo'
-                        ? (config.gigRateIndo || config.gigRate || 90)
+                        ? (config.gigRateIndo || config.gigRate || 95)
                         : (config.gigRateGlobal || config.gigRate || 90);
                     
                     let price = amount * rate;
