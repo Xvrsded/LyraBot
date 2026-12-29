@@ -1843,7 +1843,7 @@ module.exports = {
 
                 const amountInput = new TextInputBuilder()
                     .setCustomId('gig_robux_amount')
-                    .setLabel('Jumlah Robux Gamepass')
+                    .setLabel('Jumlah Robux (harga asli bukan roblox plus)')
                     .setPlaceholder('Contoh: 500')
                     .setStyle(TextInputStyle.Short)
                     .setRequired(true);
@@ -2023,7 +2023,7 @@ module.exports = {
 
                 const amountInput = new TextInputBuilder()
                     .setCustomId('gig_robux_amount')
-                    .setLabel('Jumlah Robux Gamepass')
+                    .setLabel('Jumlah Robux (harga asli bukan roblox plus)')
                     .setPlaceholder('Contoh: 500')
                     .setStyle(TextInputStyle.Short)
                     .setRequired(true);
