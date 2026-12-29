@@ -16,6 +16,7 @@ const activeClosures = new Set();
 const fs = require('fs');
 const path = require('path');
 const TICKET_ARCHIVE_DESTINATION_ID = '1587059843619885076';
+const DELIVERY_FOLLOW_UP_DELAY_MS = 2 * 60 * 1000;
 
 async function createQrAttachment() {
     const configService = require('../services/configService');
@@ -76,6 +77,31 @@ function buildReviewPanel(orderId) {
         .setDescription('Bagaimana pengalaman Anda berbelanja di LyraBlox?\n\nSilakan berikan rating Anda di bawah ini! 💖')
         .setColor('#ffd700');
     return { embeds: [embed], components: [row] };
+}
+
+function buildOrderAgainPanel() {
+    const embed = new EmbedBuilder()
+        .setTitle('🛍️ Mau Order Lagi?')
+        .setDescription(
+            'Pesanan Anda sudah selesai. Pilih kategori di bawah untuk memulai pesanan berikutnya.\n\n' +
+            'Pesanan baru akan dibuat di **ticket terpisah** agar pembayaran dan riwayat pesanan selesai tidak tercampur. ' +
+            'Ticket ini akan diarsipkan otomatis dalam **2 menit**.'
+        )
+        .setColor('#6366f1')
+        .setTimestamp();
+    const mainRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('vilog_order_now').setLabel('Robux Via Login').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('visend_order_now').setLabel('Robux Via Send').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('gig_order_global').setLabel('GIG Global').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('gig_order_indo').setLabel('GIG Indo').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('copay_order_now').setLabel('Community Payout').setStyle(ButtonStyle.Secondary)
+    );
+    const additionalRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('btn_mm_order').setLabel('MM / Rekber').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('btn_limited_order').setLabel('Limited Item').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('order_again_dismiss').setLabel('Tidak, terima kasih').setStyle(ButtonStyle.Danger)
+    );
+    return { embeds: [embed], components: [mainRow, additionalRow] };
 }
 
 function escapeHtml(value) {
@@ -1286,6 +1312,18 @@ module.exports = {
 
         if (interaction.isButton()) {
             const { customId } = interaction;
+
+            if (customId === 'order_again_dismiss') {
+                const ticket = await Ticket.findOne({ ticketId: interaction.channel.id });
+                if (!ticket || ticket.ownerId !== interaction.user.id) {
+                    return interaction.reply({ content: '❌ Hanya pemilik ticket yang dapat menutup penawaran ini.', ephemeral: true });
+                }
+                return interaction.update({
+                    content: '✅ Baik, terima kasih sudah berbelanja di LyraBlox.',
+                    embeds: [],
+                    components: []
+                });
+            }
 
             if (customId === 'gig_region_change') {
                 await interaction.deferReply({ ephemeral: true });
@@ -2615,17 +2653,19 @@ module.exports = {
                         { ticketId: interaction.channel.id },
                         { status: 'closed', closeOutcome: 'success' }
                     );
+                    await interaction.channel.send(buildOrderAgainPanel()).catch(error => {
+                        logger.error('[Order Again] Failed to send post-delivery order options:', error);
+                    });
                     await interaction.channel.send(
                         `✅ **Pesanan berhasil diproses.**\n` +
-                        `Terima kasih telah berbelanja di LyraBlox.\n\n` +
-                        `Ticket akan diarsipkan otomatis dalam 10 detik.`
+                        `Terima kasih telah berbelanja di LyraBlox.`
                     );
 
                     setTimeout(() => {
                         archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
                             reportTicketArchiveFailure(interaction, 'Failed to archive delivered Vilog ticket:', err);
                         });
-                    }, 10000);
+                    }, DELIVERY_FOLLOW_UP_DELAY_MS);
 
                 } catch (err) {
                     logger.error('[InteractionCreate] Error delivering Vilog order:', err);
@@ -2830,13 +2870,16 @@ module.exports = {
                             { ticketId: interaction.channel.id },
                             { status: 'closed', closeOutcome: 'success' }
                         );
-                        await interaction.channel.send('✅ **Pesanan telah selesai diproses.**\n\nTicket ini akan diarsipkan otomatis dalam 10 detik.');
+                        await interaction.channel.send(buildOrderAgainPanel()).catch(error => {
+                            logger.error('[Order Again] Failed to send post-delivery order options:', error);
+                        });
+                        await interaction.channel.send('✅ **Pesanan telah selesai diproses.**');
 
                         setTimeout(() => {
                             archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
                                 reportTicketArchiveFailure(interaction, 'Failed to archive delivered order ticket:', err);
                             });
-                        }, 10000);
+                        }, DELIVERY_FOLLOW_UP_DELAY_MS);
                     } else {
                         // Order telah dihapus secara atomic via findOneAndDelete di atas
                         order.status = 'cancelled';
