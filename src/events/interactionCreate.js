@@ -63,10 +63,9 @@ async function archiveTicketChannel(channel, guild) {
     const ticket = await Ticket.findOne({ ticketId: channel.id });
     if (!ticket) throw new Error('Ticket tidak ditemukan di database.');
 
-    const archiveCategory = await guild.channels.fetch(TICKET_ARCHIVE_CATEGORY_ID).catch(() => null);
-    if (!archiveCategory) {
-        throw new Error(`Kategori arsip ${TICKET_ARCHIVE_CATEGORY_ID} tidak ditemukan atau tidak dapat diakses.`);
-    }
+    const archiveCategory = await guild.channels.fetch(TICKET_ARCHIVE_CATEGORY_ID).catch(error => {
+        throw new Error(`Gagal mengambil kategori arsip ${TICKET_ARCHIVE_CATEGORY_ID}: ${error.message}`);
+    });
     if (archiveCategory.type !== ChannelType.GuildCategory) {
         throw new Error(`Channel ${TICKET_ARCHIVE_CATEGORY_ID} bukan kategori Discord.`);
     }
@@ -79,7 +78,9 @@ async function archiveTicketChannel(channel, guild) {
 
     if (!channel.name.endsWith(' (ARSIP)')) {
         const archivedName = `${channel.name} (ARSIP)`.slice(0, 100);
-        await channel.setName(archivedName);
+        await channel.setName(archivedName).catch(error => {
+            throw new Error(`Gagal mengubah nama ticket: ${error.message}`);
+        });
     }
 
     const permissionOverwrites = [
@@ -93,18 +94,25 @@ async function archiveTicketChannel(channel, guild) {
             deny: ['SendMessages']
         });
     }
-    for (const roleId of [staffRoleId, adminRoleId, ownerRoleId]) {
-        if (roleId) {
-            permissionOverwrites.push({
-                id: roleId,
-                allow: ['ViewChannel', 'ReadMessageHistory'],
-                deny: ['SendMessages']
-            });
+    const staffRoleIds = new Set([staffRoleId, adminRoleId, ownerRoleId].filter(Boolean));
+    for (const roleId of staffRoleIds) {
+        if (roleId === guild.roles.everyone.id || !guild.roles.cache.has(roleId)) {
+            logger.warn(`[Ticket Archive] Skipping invalid configured staff role ${roleId}.`);
+            continue;
         }
+        permissionOverwrites.push({
+            id: roleId,
+            allow: ['ViewChannel', 'ReadMessageHistory'],
+            deny: ['SendMessages']
+        });
     }
-    await channel.permissionOverwrites.set(permissionOverwrites);
+    await channel.permissionOverwrites.set(permissionOverwrites).catch(error => {
+        throw new Error(`Gagal mengunci permission ticket: ${error.message}`);
+    });
     if (channel.parentId !== archiveCategory.id) {
-        await channel.setParent(archiveCategory.id, { lockPermissions: false });
+        await channel.setParent(archiveCategory.id, { lockPermissions: false }).catch(error => {
+            throw new Error(`Gagal memindahkan ticket ke kategori arsip: ${error.message}`);
+        });
     }
 
     await Ticket.findOneAndUpdate(
@@ -141,8 +149,9 @@ async function archiveTicketChannel(channel, guild) {
 
 function reportTicketArchiveFailure(interaction, context, error) {
     logger.error(`[Ticket Archive] ${context}`, error);
+    const detail = error?.message || String(error);
     interaction.followUp({
-        content: '⚠️ Ticket belum berhasil dipindahkan ke kategori arsip. Pastikan kategori dapat diakses dan bot memiliki izin Manage Channels serta Manage Roles.',
+        content: `⚠️ Ticket gagal diarsipkan: ${detail.slice(0, 1200)}\nPastikan bot memiliki izin Manage Channels dan Manage Roles.`,
         ephemeral: true
     }).catch(followUpError => {
         logger.error('[Ticket Archive] Failed to notify the user about the archive failure:', followUpError);
