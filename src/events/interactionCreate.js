@@ -183,7 +183,12 @@ async function reopenTicketChannel(channel, guild) {
             new ButtonBuilder()
                 .setCustomId('ticket_close')
                 .setLabel('Close Ticket')
-                .setStyle(ButtonStyle.Danger)
+                .setStyle(ButtonStyle.Danger),
+            new ButtonBuilder()
+                .setCustomId('ticket_archive')
+                .setLabel('Arsipkan Lagi')
+                .setEmoji('📦')
+                .setStyle(ButtonStyle.Secondary)
         )]
     }).catch(() => {});
 }
@@ -2405,6 +2410,40 @@ module.exports = {
                     embeds: [],
                     components: []
                 });
+            }
+
+            // Ticket Archive (Staff Only)
+            if (customId === 'ticket_archive') {
+                await interaction.deferUpdate();
+                const staffRoleId = await settingsService.get('staff_role_id');
+                const adminRoleId = await settingsService.get('admin_role_id');
+                const ownerRoleId = await settingsService.get('owner_role_id');
+                const member = interaction.member || await interaction.guild.members.fetch(interaction.user.id);
+                const isOwner = interaction.guild.ownerId === interaction.user.id;
+                const isAdmin = member.permissions.has('Administrator');
+                const isStaff = member.roles.cache.has(staffRoleId) ||
+                                member.roles.cache.has(adminRoleId) ||
+                                member.roles.cache.has(ownerRoleId) ||
+                                isOwner || isAdmin;
+
+                if (!isStaff) {
+                    return interaction.followUp({
+                        content: '❌ Hanya staf yang dapat mengarsipkan ticket ini.',
+                        ephemeral: true
+                    });
+                }
+
+                try {
+                    await archiveTicketChannel(interaction.channel, interaction.guild);
+                    await interaction.editReply({ components: [] }).catch(() => {});
+                } catch (err) {
+                    logger.error('[Ticket Archive] Failed to archive reopened ticket:', err);
+                    await interaction.followUp({
+                        content: '❌ Gagal mengarsipkan ticket.',
+                        ephemeral: true
+                    }).catch(() => {});
+                }
+                return;
             }
 
             // Ticket Reopen (Staff Only)
