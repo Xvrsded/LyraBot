@@ -147,15 +147,33 @@ async function buildTicketTranscript(channel) {
             const safeFileName = `${message.id}-${attachmentIndex++}-${attachment.name || 'attachment'}`
                 .replace(/[^a-zA-Z0-9._-]/g, '_')
                 .slice(0, 100);
-            attachments.push({ name: safeFileName, buffer });
-            attachmentHtml.push(`<li>Lampiran disimpan sebagai <code>${escapeHtml(safeFileName)}</code></li>`);
+            const isImage = attachment.contentType?.startsWith('image/')
+                || /\.(png|jpe?g|gif|webp|bmp)$/i.test(attachment.name || '');
+            attachments.push({ name: safeFileName, buffer, isImage });
+            attachmentHtml.push(isImage
+                ? `<li><a data-archive-href="${safeFileName}">${escapeHtml(attachment.name || 'Gambar')}</a><br><img data-archive-src="${safeFileName}" alt="${escapeHtml(attachment.name || 'Gambar')}"></li>`
+                : `<li><a data-archive-href="${safeFileName}">${escapeHtml(attachment.name || safeFileName)}</a></li>`);
         }
 
         messageHtml.push(`<article><header><strong>${escapeHtml(message.author.tag)}</strong> <time>${new Date(message.createdTimestamp).toISOString()}</time></header><pre>${escapeHtml(content)}</pre>${attachmentHtml.length ? `<ul>${attachmentHtml.join('')}</ul>` : ''}</article>`);
     }
 
-    const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ticket ${escapeHtml(channel.name)} transcript</title><style>body{font:14px system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;background:#111827;color:#e5e7eb}article{padding:1rem;margin:1rem 0;background:#1f2937;border-radius:8px}header{color:#93c5fd}time{color:#9ca3af;font-size:.85em}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}a{color:#60a5fa}</style></head><body><h1>Transcript: ${escapeHtml(channel.name)}</h1><p>Channel ID: ${escapeHtml(channel.id)}</p>${messageHtml.join('\n')}</body></html>`;
+    const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ticket ${escapeHtml(channel.name)} transcript</title><style>body{font:14px system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;background:#111827;color:#e5e7eb}article{padding:1rem;margin:1rem 0;background:#1f2937;border-radius:8px}header{color:#93c5fd}time{color:#9ca3af;font-size:.85em}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}a{color:#60a5fa}img{display:block;max-width:100%;height:auto;margin:.5rem 0}</style></head><body><h1>Transcript: ${escapeHtml(channel.name)}</h1><p>Channel ID: ${escapeHtml(channel.id)}</p>${messageHtml.join('\n')}</body></html>`;
     return { html: Buffer.from(html, 'utf8'), attachments };
+}
+
+function attachTranscriptMediaUrls(htmlBuffer, uploadedMessages) {
+    let html = htmlBuffer.toString('utf8');
+    for (const message of uploadedMessages) {
+        for (const attachment of message.attachments.values()) {
+            const safeName = escapeHtml(attachment.name);
+            const safeUrl = escapeHtml(attachment.url);
+            html = html
+                .replaceAll(`data-archive-href="${safeName}"`, `href="${safeUrl}"`)
+                .replaceAll(`data-archive-src="${safeName}"`, `src="${safeUrl}"`);
+        }
+    }
+    return Buffer.from(html, 'utf8');
 }
 
 async function uploadTranscriptAttachments(channel, ticketName, attachments) {
@@ -294,6 +312,7 @@ async function archiveTicketChannel(channel, guild) {
     try {
         transcript = await buildTicketTranscript(channel);
         attachmentMessages = await uploadTranscriptAttachments(archiveDestination, channel.name, transcript.attachments);
+        const transcriptHtml = attachTranscriptMediaUrls(transcript.html, attachmentMessages);
         logMessage = await archiveDestination.send({
             embeds: [new EmbedBuilder()
                 .setTitle(closeOutcome === 'success' ? '✅ Ticket Selesai' : '❌ Ticket Dibatalkan')
@@ -306,14 +325,7 @@ async function archiveTicketChannel(channel, guild) {
                 )
                 .setColor(closeOutcome === 'success' ? '#00ff00' : '#ff0000')
                 .setTimestamp()],
-            files: [new AttachmentBuilder(transcript.html, { name: `ticket-${channel.id}-transcript.html` })],
-            components: [new ActionRowBuilder().addComponents(
-                new ButtonBuilder()
-                    .setCustomId(`ticket_reopen_${channel.id}`)
-                    .setLabel('Buka Kembali')
-                    .setEmoji('🔓')
-                    .setStyle(ButtonStyle.Primary)
-            )],
+            files: [new AttachmentBuilder(transcriptHtml, { name: `ticket-${channel.id}-transcript.html` })],
             allowedMentions: { users: [] }
         });
     } catch (error) {
