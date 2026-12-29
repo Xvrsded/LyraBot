@@ -64,7 +64,16 @@ class TicketOrderService {
         let botMsg = null;
         try {
             const messages = await channel.messages.fetch({ limit: 100 });
-            botMsg = messages.find(m => m.author.id === client.user.id && m.embeds.length > 0 && m.components.length > 0);
+            botMsg = messages.find(m =>
+                m.author.id === client.user.id &&
+                m.embeds.length > 0 &&
+                m.components.some(row => row.components.some(component => {
+                    const customId = component.customId || component.data?.custom_id;
+                    return customId === 'ticket_delete_order' ||
+                        customId?.startsWith('robux_deliver_') ||
+                        customId?.startsWith('order_deliver_');
+                }))
+            );
 
             if (botMsg) {
                 const oldEmbed = botMsg.embeds[0];
@@ -79,9 +88,15 @@ class TicketOrderService {
                         const primaryUser = primaryOrder.details?.username || primaryOrder.details?.robloxUsername;
                         const primaryGamepass = primaryOrder.details?.gamepassName;
                         const primaryGameLink = primaryOrder.details?.gameLink;
+                        const primaryGigRegion = primaryOrder.productName === 'Gift In Game'
+                            ? primaryOrder.details?.gigRegion
+                            : null;
 
                         for (let i = 0; i < updatedFields.length; i++) {
                             const fname = updatedFields[i].name.toLowerCase();
+                            if (fname.includes('region') && primaryGigRegion) {
+                                updatedFields[i].value = primaryGigRegion === 'indo' ? 'GIG Reg Indo' : 'GIG Reg Global';
+                            }
                             // Update robux amount
                             if (fname.includes('paket') || fname.includes('jumlah robux') || fname.includes('harga gamepass') || fname.includes('jumlah')) {
                                 if (!updatedFields[i].value.includes('Custom')) {
@@ -89,7 +104,7 @@ class TicketOrderService {
                                 }
                             }
                             // Update total price
-                            if (fname.includes('total') || fname.includes('harga')) {
+                            if (fname.includes('total') || (fname.includes('harga') && !fname.includes('gamepass'))) {
                                 updatedFields[i].value = `\`Rp ${newTotal.toLocaleString('id-ID')}\``;
                             }
                             // Update primary gamepass name if changed

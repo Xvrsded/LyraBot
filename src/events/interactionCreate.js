@@ -828,6 +828,12 @@ async function createTicketFromSession(interaction, session, client) {
             new ButtonBuilder().setCustomId('ticket_delete_order').setLabel('🗑️ Hapus Pesanan').setStyle(ButtonStyle.Secondary)
         );
 
+        if (isGIG) {
+            row2.addComponents(
+                new ButtonBuilder().setCustomId('gig_region_change').setLabel('🔄 Ajukan Ganti Region').setStyle(ButtonStyle.Secondary)
+            );
+        }
+
         if (isVisend) {
             row2.addComponents(
                 new ButtonBuilder().setCustomId('tutorial_v2l').setLabel('🔐 Tutorial V2L').setStyle(ButtonStyle.Secondary),
@@ -922,6 +928,126 @@ module.exports = {
         if (interaction.isStringSelectMenu()) {
             if (interaction.replied || interaction.deferred) return;
             const { customId } = interaction;
+
+            if (customId.startsWith('gig_region_select:')) {
+                await interaction.deferUpdate();
+
+                const orderId = customId.split(':')[1];
+                const region = interaction.values[0];
+                const ticket = await Ticket.findOne({
+                    ticketId: interaction.channel.id,
+                    status: 'open',
+                    productName: 'Gift In Game'
+                });
+                if (!ticket || ticket.ownerId !== interaction.user.id) {
+                    return interaction.editReply({ content: '❌ Hanya pemilik ticket GIG yang dapat mengajukan perubahan region.', components: [] });
+                }
+                if (ticket.orderId !== orderId) {
+                    return interaction.editReply({ content: '❌ Hanya region pesanan GIG utama yang dapat diubah dari tombol ini.', components: [] });
+                }
+
+                const order = await Order.findOne({
+                    orderId,
+                    channelId: interaction.channel.id,
+                    productName: 'Gift In Game'
+                });
+                if (!order || order.status !== 'pending') {
+                    return interaction.editReply({ content: '❌ Region hanya dapat diubah pada pesanan GIG yang masih menunggu pembayaran.', components: [] });
+                }
+
+                if (!['indo', 'global'].includes(region)) {
+                    return interaction.editReply({ content: '❌ Region tidak valid.', components: [] });
+                }
+
+                const currentRegion = order.details?.gigRegion || 'global';
+                if (region === currentRegion) {
+                    return interaction.editReply({ content: 'ℹ️ Pesanan ini sudah menggunakan region tersebut.', components: [] });
+                }
+                if (order.details?.regionChangeRequest?.status === 'pending') {
+                    return interaction.editReply({ content: '⏳ Permintaan perubahan region sebelumnya masih menunggu persetujuan staff.', components: [] });
+                }
+
+                const amount = Number(order.details?.amount);
+                if (!Number.isFinite(amount) || amount <= 0) {
+                    return interaction.editReply({ content: '❌ Jumlah Robux pada pesanan tidak valid. Hubungi staff.', components: [] });
+                }
+
+                const configService = require('../services/configService');
+                const config = await configService.getGlobalConfig();
+                const rate = region === 'indo'
+                    ? (config.gigRateIndo || config.gigRate || 95)
+                    : (config.gigRateGlobal || config.gigRate || 90);
+                const newPrice = Math.ceil(amount * rate / 500) * 500;
+                const requestId = crypto.randomBytes(4).toString('hex');
+                const request = {
+                    requestId,
+                    status: 'pending',
+                    region,
+                    rate,
+                    price: newPrice,
+                    requestedBy: interaction.user.id,
+                    requestedAt: new Date()
+                };
+                const updatedOrder = await Order.findOneAndUpdate(
+                    {
+                        orderId,
+                        channelId: interaction.channel.id,
+                        productName: 'Gift In Game',
+                        status: 'pending',
+                        'details.gigRegion': currentRegion,
+                        'details.regionChangeRequest.status': { $ne: 'pending' }
+                    },
+                    { $set: { 'details.regionChangeRequest': request } },
+                    { new: true }
+                );
+                if (!updatedOrder) {
+                    return interaction.editReply({ content: '⏳ Pesanan berubah atau sudah memiliki permintaan yang menunggu staff.', components: [] });
+                }
+
+                const regionName = region === 'indo' ? 'GIG Reg Indo' : 'GIG Reg Global';
+                const currentRegionName = currentRegion === 'indo' ? 'GIG Reg Indo' : 'GIG Reg Global';
+                const requestEmbed = new EmbedBuilder()
+                    .setTitle('🔄 Permintaan Ganti Region GIG')
+                    .setDescription(`Pembeli <@${interaction.user.id}> meminta perubahan region. Staff harus menyetujui sebelum harga/order diperbarui.`)
+                    .addFields(
+                        { name: 'Order ID', value: `\`${order.orderId}\``, inline: true },
+                        { name: 'Jumlah Robux', value: `\`${amount.toLocaleString('id-ID')} Robux\``, inline: true },
+                        { name: 'Region Saat Ini', value: currentRegionName, inline: true },
+                        { name: 'Region Diminta', value: regionName, inline: true },
+                        { name: 'Harga Saat Ini', value: `Rp ${order.price.toLocaleString('id-ID')}`, inline: true },
+                        { name: 'Harga Jika Disetujui', value: `Rp ${newPrice.toLocaleString('id-ID')}`, inline: true }
+                    )
+                    .setColor('#f59e0b')
+                    .setTimestamp();
+                const requestRow = new ActionRowBuilder().addComponents(
+                    new ButtonBuilder()
+                        .setCustomId(`gig_region_approve:${order.orderId}:${requestId}`)
+                        .setLabel('Setujui & Ubah Harga')
+                        .setStyle(ButtonStyle.Success),
+                    new ButtonBuilder()
+                        .setCustomId(`gig_region_reject:${order.orderId}:${requestId}`)
+                        .setLabel('Tolak')
+                        .setStyle(ButtonStyle.Danger)
+                );
+
+                try {
+                    const staffRoleId = await settingsService.get('staff_role_id');
+                    await interaction.channel.send({
+                        content: staffRoleId ? `<@&${staffRoleId}>` : 'Staff, mohon tinjau permintaan ini.',
+                        embeds: [requestEmbed],
+                        components: [requestRow]
+                    });
+                } catch (error) {
+                    await Order.updateOne(
+                        { orderId, channelId: interaction.channel.id, 'details.regionChangeRequest.requestId': requestId },
+                        { $unset: { 'details.regionChangeRequest': '' } }
+                    );
+                    logger.error('[GIG Region] Failed to send staff approval request:', error);
+                    return interaction.editReply({ content: '❌ Gagal mengirim permintaan ke staff. Silakan coba lagi.', components: [] });
+                }
+
+                return interaction.editReply({ content: '✅ Permintaan perubahan region sudah dikirim ke staff. Harga belum berubah sampai staff menyetujui.', components: [] });
+            }
 
             if (customId === 'ticket_select_delete_order') {
                 const ticketOrderService = require('../services/ticketOrderService');
@@ -1160,6 +1286,157 @@ module.exports = {
 
         if (interaction.isButton()) {
             const { customId } = interaction;
+
+            if (customId === 'gig_region_change') {
+                await interaction.deferReply({ ephemeral: true });
+
+                const ticket = await Ticket.findOne({
+                    ticketId: interaction.channel.id,
+                    status: 'open',
+                    productName: 'Gift In Game'
+                });
+                if (!ticket || ticket.ownerId !== interaction.user.id) {
+                    return interaction.editReply('❌ Hanya pemilik ticket GIG yang dapat mengajukan perubahan region.');
+                }
+
+                const order = await Order.findOne({
+                    orderId: ticket.orderId,
+                    channelId: interaction.channel.id,
+                    productName: 'Gift In Game'
+                });
+                if (!order) {
+                    return interaction.editReply('❌ Pesanan GIG utama tidak ditemukan di ticket ini.');
+                }
+                if (order.status !== 'pending') {
+                    return interaction.editReply('❌ Region hanya dapat diubah sebelum pembayaran dikonfirmasi.');
+                }
+                if (order.details?.regionChangeRequest?.status === 'pending') {
+                    return interaction.editReply('⏳ Permintaan perubahan region sebelumnya masih menunggu persetujuan staff.');
+                }
+
+                const regionSelect = new StringSelectMenuBuilder()
+                    .setCustomId(`gig_region_select:${order.orderId}`)
+                    .setPlaceholder('Pilih region yang benar')
+                    .addOptions(
+                        { label: 'GIG Reg Global', value: 'global', description: 'Region Global' },
+                        { label: 'GIG Reg Indo', value: 'indo', description: 'Region Indonesia' }
+                    );
+                return interaction.editReply({
+                    content: 'Pilih region tujuan. Harga baru hanya diterapkan setelah disetujui staff.',
+                    components: [new ActionRowBuilder().addComponents(regionSelect)]
+                });
+            }
+
+            if (customId.startsWith('gig_region_approve:') || customId.startsWith('gig_region_reject:')) {
+                await interaction.deferReply({ ephemeral: true });
+
+                const ticketOrderService = require('../services/ticketOrderService');
+                if (!(await ticketOrderService.isStaff(interaction))) {
+                    return interaction.editReply('❌ Hanya staff yang dapat menyetujui atau menolak perubahan region.');
+                }
+
+                const [action, orderId, requestId] = customId.split(':');
+                const order = await Order.findOne({
+                    orderId,
+                    channelId: interaction.channel.id,
+                    productName: 'Gift In Game',
+                    status: 'pending',
+                    'details.regionChangeRequest.status': 'pending',
+                    'details.regionChangeRequest.requestId': requestId
+                });
+                if (!order) {
+                    return interaction.editReply('❌ Permintaan sudah diproses, kedaluwarsa, atau pesanan tidak lagi menunggu pembayaran.');
+                }
+
+                const ticket = await Ticket.findOne({ ticketId: interaction.channel.id, status: 'open' });
+                if (!ticket) {
+                    return interaction.editReply('❌ Ticket sudah ditutup; perubahan region tidak dapat diproses.');
+                }
+
+                const request = order.details.regionChangeRequest;
+                if (action === 'gig_region_reject') {
+                    const rejectedOrder = await Order.findOneAndUpdate(
+                        {
+                            orderId,
+                            channelId: interaction.channel.id,
+                            status: 'pending',
+                            'details.regionChangeRequest.status': 'pending',
+                            'details.regionChangeRequest.requestId': requestId
+                        },
+                        {
+                            $set: {
+                                'details.regionChangeRequest.status': 'rejected',
+                                'details.regionChangeRequest.rejectedBy': interaction.user.id,
+                                'details.regionChangeRequest.rejectedAt': new Date()
+                            }
+                        },
+                        { new: true }
+                    );
+                    if (!rejectedOrder) {
+                        return interaction.editReply('❌ Permintaan sudah diproses oleh staff lain.');
+                    }
+
+                    await interaction.message.edit({
+                        content: `❌ Staff <@${interaction.user.id}> menolak permintaan perubahan region untuk order \`${orderId}\`.`,
+                        components: []
+                    });
+                    return interaction.editReply('✅ Permintaan perubahan region ditolak. Harga order tidak berubah.');
+                }
+
+                if (!['indo', 'global'].includes(request.region)) {
+                    return interaction.editReply('❌ Region pada permintaan tidak valid.');
+                }
+                const amount = Number(order.details?.amount);
+                const rate = Number(request.rate);
+                if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(rate) || rate <= 0) {
+                    return interaction.editReply('❌ Data jumlah Robux atau rate tidak valid. Hubungi admin.');
+                }
+
+                const subtotal = amount * rate;
+                const newPrice = Math.ceil(subtotal / 500) * 500;
+                const previousPrice = order.price;
+                const updatedOrder = await Order.findOneAndUpdate(
+                    {
+                        orderId,
+                        channelId: interaction.channel.id,
+                        productName: 'Gift In Game',
+                        status: 'pending',
+                        'details.regionChangeRequest.status': 'pending',
+                        'details.regionChangeRequest.requestId': requestId
+                    },
+                    {
+                        $set: {
+                            price: newPrice,
+                            subtotal,
+                            rounding: newPrice - subtotal,
+                            'details.gigRegion': request.region,
+                            'details.rate': rate,
+                            'details.price': newPrice,
+                            'details.regionChangeRequest.status': 'approved',
+                            'details.regionChangeRequest.approvedBy': interaction.user.id,
+                            'details.regionChangeRequest.approvedAt': new Date(),
+                            'snapshot.rate': rate,
+                            'snapshot.price': newPrice,
+                            'snapshot.timestamp': Date.now()
+                        }
+                    },
+                    { new: true }
+                );
+                if (!updatedOrder) {
+                    return interaction.editReply('❌ Permintaan sudah diproses oleh staff lain.');
+                }
+
+                const refreshResult = await ticketOrderService.updateTicketEmbedAndComponents(interaction.channel, client);
+                if (!refreshResult.botMsg) {
+                    logger.error(`[GIG Region] Could not locate the main ticket embed for order ${orderId}.`);
+                }
+                const regionName = request.region === 'indo' ? 'GIG Reg Indo' : 'GIG Reg Global';
+                await interaction.message.edit({
+                    content: `✅ Staff <@${interaction.user.id}> menyetujui perubahan region order \`${orderId}\` menjadi **${regionName}**. Harga order diperbarui dari **Rp ${previousPrice.toLocaleString('id-ID')}** menjadi **Rp ${newPrice.toLocaleString('id-ID')}**.`,
+                    components: []
+                });
+                return interaction.editReply(`✅ Region dan harga order \`${orderId}\` berhasil diperbarui. Tidak ada order atau tagihan baru yang dibuat.`);
+            }
 
             if (customId === 'verify') {
                 const verificationService = require('../services/verificationService');
@@ -3248,6 +3525,12 @@ module.exports = {
                     const row2 = new ActionRowBuilder().addComponents(
                         new ButtonBuilder().setCustomId('ticket_delete_order').setLabel('🗑️ Hapus Pesanan').setStyle(ButtonStyle.Secondary)
                     );
+
+                    if (isGIG) {
+                        row2.addComponents(
+                            new ButtonBuilder().setCustomId('gig_region_change').setLabel('🔄 Ajukan Ganti Region').setStyle(ButtonStyle.Secondary)
+                        );
+                    }
 
                     if (isVisend) {
                         row2.addComponents(
