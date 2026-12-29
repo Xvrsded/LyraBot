@@ -2031,17 +2031,17 @@ module.exports = {
                     }
 
                     await interaction.editReply('✅ Pesanan berhasil diproses.');
-                    await interaction.channel.send(
-                        `✅ **Pesanan berhasil diproses.**\n` +
-                        `Terima kasih telah berbelanja di LyraBlox.\n\n` +
-                        `Ticket akan diarsipkan otomatis dalam 10 detik.`
-                    );
                     const reviewPanel = buildReviewPanel(order.orderId);
                     await interaction.channel.send(reviewPanel);
                     try { const c = await client.users.fetch(order.userId); if(c) await c.send(reviewPanel).catch(()=>{}); } catch(e) {}
                     await Ticket.findOneAndUpdate(
                         { ticketId: interaction.channel.id },
                         { status: 'closed', closeOutcome: 'success' }
+                    );
+                    await interaction.channel.send(
+                        `✅ **Pesanan berhasil diproses.**\n` +
+                        `Terima kasih telah berbelanja di LyraBlox.\n\n` +
+                        `Ticket akan diarsipkan otomatis dalam 10 detik.`
                     );
 
                     setTimeout(() => {
@@ -2246,7 +2246,6 @@ module.exports = {
                         }
 
                         await interaction.editReply('✅ Pesanan berhasil diproses.');
-                        await interaction.channel.send('✅ **Pesanan telah selesai diproses.**\n\nTicket ini akan diarsipkan otomatis dalam 10 detik.');
                         const reviewPanel = buildReviewPanel(order.orderId);
                         await interaction.channel.send(reviewPanel);
                         try { const c = await client.users.fetch(order.userId); if(c) await c.send(reviewPanel).catch(()=>{}); } catch(e) {}
@@ -2254,6 +2253,7 @@ module.exports = {
                             { ticketId: interaction.channel.id },
                             { status: 'closed', closeOutcome: 'success' }
                         );
+                        await interaction.channel.send('✅ **Pesanan telah selesai diproses.**\n\nTicket ini akan diarsipkan otomatis dalam 10 detik.');
 
                         setTimeout(() => {
                             archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
@@ -2600,17 +2600,17 @@ module.exports = {
                 await Ticket.findOneAndUpdate(
                     { ticketId: channelId },
                     { status: 'closed', closeOutcome: 'cancelled' }
-                ).catch(() => {});
+                );
 
-                let secondsLeft = 60;
+                let secondsLeft = 10;
                 const countdownEmbed = new EmbedBuilder()
-                    .setDescription(`🔒 Ticket akan ditutup otomatis dalam:\n**${secondsLeft} Detik**`)
+                    .setDescription(`🔒 Ticket akan masuk arsip otomatis dalam:\n**${secondsLeft} Detik**`)
                     .setColor('#ff0000');
 
                 await interaction.editReply({ embeds: [countdownEmbed], components: [] });
 
                 const interval = setInterval(async () => {
-                    secondsLeft -= 10;
+                    secondsLeft -= 1;
                     if (secondsLeft <= 0) {
                         clearInterval(interval);
                         activeClosures.delete(channelId);
@@ -2623,14 +2623,14 @@ module.exports = {
                         }
                     } else {
                         const updateEmbed = new EmbedBuilder()
-                            .setDescription(`🔒 Ticket akan ditutup otomatis dalam:\n**${secondsLeft} Detik**`)
+                            .setDescription(`🔒 Ticket akan masuk arsip otomatis dalam:\n**${secondsLeft} Detik**`)
                             .setColor('#ff0000');
                         await interaction.editReply({ embeds: [updateEmbed] }).catch(() => {
                             clearInterval(interval);
                             activeClosures.delete(channelId);
                         });
                     }
-                }, 10000);
+                }, 1000);
                 return;
             }
 
