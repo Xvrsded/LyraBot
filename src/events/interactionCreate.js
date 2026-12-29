@@ -38,6 +38,17 @@ async function createQrAttachment() {
     });
 }
 
+async function resolveRobloxAvatarUrl(username) {
+    const userInfo = await getRobloxUserInfo(username);
+    if (userInfo.success && userInfo.avatarUrl) return userInfo.avatarUrl;
+
+    logger.warn(
+        '[InteractionCreate] Could not resolve Roblox avatar for ticket:',
+        userInfo.error || 'Avatar URL unavailable'
+    );
+    return null;
+}
+
 function isImageAttachment(attachment) {
     if (!attachment) return false;
     if (attachment.contentType?.startsWith('image/')) return true;
@@ -522,6 +533,10 @@ async function createTicketFromSession(interaction, session, client) {
         const isMM = session.type === 'mm_rekber';
         const isLimited = session.type === 'limited';
         const isBoost = session.type.startsWith('boost_');
+        let robloxAvatarUrl = session.avatarUrl || null;
+        if (!robloxAvatarUrl && session.robloxUsername && !isMM) {
+            robloxAvatarUrl = await resolveRobloxAvatarUrl(session.robloxUsername);
+        }
         
         let productName = isGIG ? 'Gift In Game' : (isVisend ? 'Robux Via Send' : (isCopay ? 'Community Payout' : (isMM ? 'MM / Rekber' : (isLimited ? 'Limited Item' : 'Robux Via Login'))));
         if (isBoost) {
@@ -790,6 +805,8 @@ async function createTicketFromSession(interaction, session, client) {
     
                 .setTimestamp();
         }
+
+        if (robloxAvatarUrl) ticketEmbed.setThumbnail(robloxAvatarUrl);
 
         const row = new ActionRowBuilder().addComponents(
             new ButtonBuilder().setCustomId(`robux_deliver_${orderId}`).setLabel('Mark Delivered').setStyle(ButtonStyle.Success),
@@ -3207,6 +3224,8 @@ module.exports = {
                             .setColor('#ffaa00')
                             .setTimestamp();
                     }
+
+                    if (session.avatarUrl) ticketEmbed.setThumbnail(session.avatarUrl);
 
                     const row = new ActionRowBuilder().addComponents(
                         new ButtonBuilder().setCustomId(`robux_deliver_${orderId}`).setLabel('Mark Delivered').setStyle(ButtonStyle.Success),
