@@ -38,9 +38,17 @@ async function createQrAttachment() {
     });
 }
 
-async function resolveRobloxAvatarUrl(username) {
+function buildRobloxHeadshotUrl(userId) {
+    return `https://www.roblox.com/headshot-thumbnail/image?userId=${encodeURIComponent(userId)}&width=420&height=420&format=png`;
+}
+
+async function resolveRobloxAvatarUrl(username, userId) {
+    if (userId) return buildRobloxHeadshotUrl(userId);
+
     const userInfo = await getRobloxUserInfo(username);
-    if (userInfo.success && userInfo.avatarUrl) return userInfo.avatarUrl;
+    if (userInfo.success) {
+        return userInfo.avatarUrl || buildRobloxHeadshotUrl(userInfo.id);
+    }
 
     logger.warn(
         '[InteractionCreate] Could not resolve Roblox avatar for ticket:',
@@ -535,7 +543,7 @@ async function createTicketFromSession(interaction, session, client) {
         const isBoost = session.type.startsWith('boost_');
         let robloxAvatarUrl = session.avatarUrl || null;
         if (!robloxAvatarUrl && session.robloxUsername && !isMM) {
-            robloxAvatarUrl = await resolveRobloxAvatarUrl(session.robloxUsername);
+            robloxAvatarUrl = await resolveRobloxAvatarUrl(session.robloxUsername, session.robloxId);
         }
         
         let productName = isGIG ? 'Gift In Game' : (isVisend ? 'Robux Via Send' : (isCopay ? 'Community Payout' : (isMM ? 'MM / Rekber' : (isLimited ? 'Limited Item' : 'Robux Via Login'))));
@@ -806,7 +814,9 @@ async function createTicketFromSession(interaction, session, client) {
                 .setTimestamp();
         }
 
-        if (robloxAvatarUrl) ticketEmbed.setThumbnail(robloxAvatarUrl);
+        if (session.robloxUsername && !isMM) {
+            ticketEmbed.setThumbnail(robloxAvatarUrl || 'https://tr.rbxcdn.com/default-headshot');
+        }
 
         const row = new ActionRowBuilder().addComponents(
             new ButtonBuilder().setCustomId(`robux_deliver_${orderId}`).setLabel('Mark Delivered').setStyle(ButtonStyle.Success),
@@ -3225,7 +3235,10 @@ module.exports = {
                             .setTimestamp();
                     }
 
-                    if (session.avatarUrl) ticketEmbed.setThumbnail(session.avatarUrl);
+                    if (session.robloxUsername) {
+                        const avatarUrl = session.avatarUrl || await resolveRobloxAvatarUrl(session.robloxUsername, session.robloxId);
+                        ticketEmbed.setThumbnail(avatarUrl || 'https://tr.rbxcdn.com/default-headshot');
+                    }
 
                     const row = new ActionRowBuilder().addComponents(
                         new ButtonBuilder().setCustomId(`robux_deliver_${orderId}`).setLabel('Mark Delivered').setStyle(ButtonStyle.Success),
