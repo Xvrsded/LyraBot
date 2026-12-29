@@ -63,11 +63,16 @@ async function archiveTicketChannel(channel, guild) {
     const ticket = await Ticket.findOne({ ticketId: channel.id });
     if (!ticket) throw new Error('Ticket tidak ditemukan di database.');
 
-    const archiveCategory = await guild.channels.fetch(TICKET_ARCHIVE_CATEGORY_ID).catch(error => {
-        throw new Error(`Gagal mengambil kategori arsip ${TICKET_ARCHIVE_CATEGORY_ID}: ${error.message}`);
+    const archiveDestination = await guild.channels.fetch(TICKET_ARCHIVE_CATEGORY_ID).catch(error => {
+        throw new Error(`Gagal mengambil tujuan arsip ${TICKET_ARCHIVE_CATEGORY_ID}: ${error.message}`);
     });
-    if (archiveCategory.type !== ChannelType.GuildCategory) {
-        throw new Error(`Channel ${TICKET_ARCHIVE_CATEGORY_ID} bukan kategori Discord.`);
+    const isArchiveCategory = archiveDestination.type === ChannelType.GuildCategory;
+    const isArchiveLogChannel = [
+        ChannelType.GuildText,
+        ChannelType.GuildAnnouncement
+    ].includes(archiveDestination.type);
+    if (!isArchiveCategory && !isArchiveLogChannel) {
+        throw new Error(`Channel ${TICKET_ARCHIVE_CATEGORY_ID} harus berupa kategori atau channel teks.`);
     }
 
     const staffRoleId = await settingsService.get('staff_role_id');
@@ -109,8 +114,8 @@ async function archiveTicketChannel(channel, guild) {
     await channel.permissionOverwrites.set(permissionOverwrites).catch(error => {
         throw new Error(`Gagal mengunci permission ticket: ${error.message}`);
     });
-    if (channel.parentId !== archiveCategory.id) {
-        await channel.setParent(archiveCategory.id, { lockPermissions: false }).catch(error => {
+    if (isArchiveCategory && channel.parentId !== archiveDestination.id) {
+        await channel.setParent(archiveDestination.id, { lockPermissions: false }).catch(error => {
             throw new Error(`Gagal memindahkan ticket ke kategori arsip: ${error.message}`);
         });
     }
@@ -136,7 +141,9 @@ async function archiveTicketChannel(channel, guild) {
     await channel.send({
         embeds: [new EmbedBuilder()
             .setTitle(closeOutcome === 'success' ? '✅ Ticket Selesai — Arsip' : '❌ Ticket Dibatalkan — Arsip')
-            .setDescription('Ticket ini telah dipindahkan ke arsip. Isi chat tetap tersedia, dan staf dapat membukanya kembali.')
+            .setDescription(isArchiveCategory
+                ? 'Ticket ini telah dipindahkan ke kategori arsip. Isi chat tetap tersedia, dan staf dapat membukanya kembali.'
+                : `Ticket ini dikunci sebagai arsip. Isi chat tetap tersedia; ringkasan log dan tombol reopen ada di <#${archiveDestination.id}>.`)
             .addFields({
                 name: 'Status Ticket',
                 value: closeOutcome === 'success' ? '✅ Sukses — pesanan selesai diproses' : '❌ Dibatalkan',
@@ -145,6 +152,35 @@ async function archiveTicketChannel(channel, guild) {
             .setColor(closeOutcome === 'success' ? '#00ff00' : '#ff0000')],
         components: [reopenRow]
     });
+
+    if (isArchiveLogChannel) {
+        const logRow = new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+                .setCustomId(`ticket_reopen_${channel.id}`)
+                .setLabel('Buka Kembali')
+                .setEmoji('🔓')
+                .setStyle(ButtonStyle.Primary),
+            new ButtonBuilder()
+                .setLabel('Lihat Ticket')
+                .setStyle(ButtonStyle.Link)
+                .setURL(channel.url)
+        );
+        await archiveDestination.send({
+            embeds: [new EmbedBuilder()
+                .setTitle(closeOutcome === 'success' ? '✅ Ticket Selesai' : '❌ Ticket Dibatalkan')
+                .setDescription(`Ticket arsip: <#${channel.id}>`)
+                .addFields(
+                    { name: 'Status', value: closeOutcome === 'success' ? '✅ Sukses' : '❌ Dibatalkan', inline: true },
+                    { name: 'Pemilik', value: `<@${ticket.ownerId}>`, inline: true },
+                    { name: 'Produk', value: ticket.productName || '-', inline: true },
+                    { name: 'Order ID', value: ticket.orderId ? `\`${ticket.orderId}\`` : '-', inline: true }
+                )
+                .setColor(closeOutcome === 'success' ? '#00ff00' : '#ff0000')
+                .setTimestamp()],
+            components: [logRow],
+            allowedMentions: { users: [] }
+        });
+    }
 }
 
 function reportTicketArchiveFailure(interaction, context, error) {
@@ -2486,7 +2522,7 @@ module.exports = {
             }
 
             // Ticket Reopen (Staff Only)
-            if (customId === 'ticket_reopen') {
+            if (customId === 'ticket_reopen' || customId.startsWith('ticket_reopen_')) {
                 await interaction.deferUpdate();
                 const staffRoleId = await settingsService.get('staff_role_id');
                 const adminRoleId = await settingsService.get('admin_role_id');
@@ -2507,7 +2543,15 @@ module.exports = {
                 }
 
                 try {
-                    await reopenTicketChannel(interaction.channel, interaction.guild);
+                    const targetChannelId = customId === 'ticket_reopen'
+                        ? interaction.channel.id
+                        : customId.slice('ticket_reopen_'.length);
+                    const targetChannel = targetChannelId === interaction.channel.id
+                        ? interaction.channel
+                        : await interaction.guild.channels.fetch(targetChannelId);
+                    if (!targetChannel) throw new Error(`Ticket channel ${targetChannelId} tidak ditemukan.`);
+
+                    await reopenTicketChannel(targetChannel, interaction.guild);
                     await interaction.editReply({ components: [] }).catch(() => {});
                 } catch (err) {
                     logger.error('[Ticket Reopen] Failed to reopen ticket:', err);
