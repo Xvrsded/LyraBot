@@ -1,4 +1,4 @@
-const { Events, ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder, EmbedBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, StringSelectMenuOptionBuilder } = require('discord.js');
+const { Events, ChannelType, ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder, EmbedBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, StringSelectMenuOptionBuilder } = require('discord.js');
 const Product = require('../models/Product');
 const Ticket = require('../models/Ticket');
 const Order = require('../models/Order');
@@ -63,38 +63,28 @@ async function archiveTicketChannel(channel, guild) {
     const ticket = await Ticket.findOne({ ticketId: channel.id });
     if (!ticket) throw new Error('Ticket tidak ditemukan di database.');
 
-    const archiveCategoryId = TICKET_ARCHIVE_CATEGORY_ID;
-    const archiveCategory = archiveCategoryId
-        ? await guild.channels.fetch(archiveCategoryId).catch(() => null)
-        : null;
+    const archiveCategory = await guild.channels.fetch(TICKET_ARCHIVE_CATEGORY_ID).catch(() => null);
+    if (!archiveCategory) {
+        throw new Error(`Kategori arsip ${TICKET_ARCHIVE_CATEGORY_ID} tidak ditemukan atau tidak dapat diakses.`);
+    }
+    if (archiveCategory.type !== ChannelType.GuildCategory) {
+        throw new Error(`Channel ${TICKET_ARCHIVE_CATEGORY_ID} bukan kategori Discord.`);
+    }
 
     const staffRoleId = await settingsService.get('staff_role_id');
     const adminRoleId = await settingsService.get('admin_role_id');
     const ownerRoleId = await settingsService.get('owner_role_id');
     const closeOutcome = ticket.closeOutcome || 'cancelled';
-
-    await Ticket.findOneAndUpdate(
-        { ticketId: channel.id },
-        {
-            status: 'closed',
-            closeOutcome,
-            closedAt: new Date(),
-            archivedAt: new Date(),
-            originalParentId: ticket.originalParentId || channel.parentId || null
-        }
-    );
+    const originalParentId = ticket.originalParentId || channel.parentId || null;
 
     if (!channel.name.endsWith(' (ARSIP)')) {
         const archivedName = `${channel.name} (ARSIP)`.slice(0, 100);
-        await channel.setName(archivedName).catch(() => {});
-    }
-    if (archiveCategory) {
-        await channel.setParent(archiveCategory.id, { lockPermissions: false }).catch(() => {});
+        await channel.setName(archivedName);
     }
 
     const permissionOverwrites = [
         { id: guild.roles.everyone.id, deny: ['ViewChannel', 'SendMessages', 'ReadMessageHistory'] },
-        { id: guild.members.me.id, allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory', 'ManageChannels'] }
+        { id: guild.client.user.id, allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory', 'ManageChannels'] }
     ];
     if (ticket.ownerId) {
         permissionOverwrites.push({
@@ -112,7 +102,21 @@ async function archiveTicketChannel(channel, guild) {
             });
         }
     }
-    await channel.permissionOverwrites.set(permissionOverwrites).catch(() => {});
+    await channel.permissionOverwrites.set(permissionOverwrites);
+    if (channel.parentId !== archiveCategory.id) {
+        await channel.setParent(archiveCategory.id, { lockPermissions: false });
+    }
+
+    await Ticket.findOneAndUpdate(
+        { ticketId: channel.id },
+        {
+            status: 'closed',
+            closeOutcome,
+            closedAt: new Date(),
+            archivedAt: new Date(),
+            originalParentId
+        }
+    );
 
     const reopenRow = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
@@ -132,7 +136,17 @@ async function archiveTicketChannel(channel, guild) {
             })
             .setColor(closeOutcome === 'success' ? '#00ff00' : '#ff0000')],
         components: [reopenRow]
-    }).catch(() => {});
+    });
+}
+
+function reportTicketArchiveFailure(interaction, context, error) {
+    logger.error(`[Ticket Archive] ${context}`, error);
+    interaction.followUp({
+        content: '⚠️ Ticket belum berhasil dipindahkan ke kategori arsip. Pastikan kategori dapat diakses dan bot memiliki izin Manage Channels serta Manage Roles.',
+        ephemeral: true
+    }).catch(followUpError => {
+        logger.error('[Ticket Archive] Failed to notify the user about the archive failure:', followUpError);
+    });
 }
 
 async function reopenTicketChannel(channel, guild) {
@@ -2032,7 +2046,7 @@ module.exports = {
 
                     setTimeout(() => {
                         archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
-                            logger.error('[Ticket Archive] Failed to archive Vilog ticket:', err);
+                            reportTicketArchiveFailure(interaction, 'Failed to archive delivered Vilog ticket:', err);
                         });
                     }, 10000);
 
@@ -2243,7 +2257,7 @@ module.exports = {
 
                         setTimeout(() => {
                             archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
-                                logger.error('[Ticket Archive] Failed to archive order ticket:', err);
+                                reportTicketArchiveFailure(interaction, 'Failed to archive delivered order ticket:', err);
                             });
                         }, 10000);
                     } else {
@@ -2304,7 +2318,7 @@ module.exports = {
 
                         setTimeout(() => {
                             archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
-                                logger.error('[Ticket Archive] Failed to archive cancelled ticket:', err);
+                                reportTicketArchiveFailure(interaction, 'Failed to archive cancelled ticket:', err);
                             });
                         }, 10000);
                     }
@@ -2604,7 +2618,7 @@ module.exports = {
                         const channel = interaction.guild.channels.cache.get(channelId);
                         if (channel) {
                             await archiveTicketChannel(channel, interaction.guild).catch(err => {
-                                logger.error('[Ticket Archive] Failed to archive closed ticket:', err);
+                                reportTicketArchiveFailure(interaction, 'Failed to archive closed ticket:', err);
                             });
                         }
                     } else {
