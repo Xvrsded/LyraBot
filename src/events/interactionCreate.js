@@ -2013,7 +2013,7 @@ module.exports = {
                     await interaction.channel.send(
                         `✅ **Pesanan berhasil diproses.**\n` +
                         `Terima kasih telah berbelanja di LyraBlox.\n\n` +
-                        `Ticket akan ditutup otomatis dalam 60 detik.`
+                        `Ticket akan diarsipkan otomatis dalam 10 detik.`
                     );
                     const reviewPanel = buildReviewPanel(order.orderId);
                     await interaction.channel.send(reviewPanel);
@@ -2024,7 +2024,7 @@ module.exports = {
                         archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
                             logger.error('[Ticket Archive] Failed to archive Vilog ticket:', err);
                         });
-                    }, 60000);
+                    }, 10000);
 
                 } catch (err) {
                     logger.error('[InteractionCreate] Error delivering Vilog order:', err);
@@ -2222,7 +2222,7 @@ module.exports = {
                         }
 
                         await interaction.editReply('✅ Pesanan berhasil diproses.');
-                        await interaction.channel.send('✅ **Pesanan telah selesai diproses.**\n\nTicket ini akan ditutup otomatis dalam 60 detik.');
+                        await interaction.channel.send('✅ **Pesanan telah selesai diproses.**\n\nTicket ini akan diarsipkan otomatis dalam 10 detik.');
                         const reviewPanel = buildReviewPanel(order.orderId);
                         await interaction.channel.send(reviewPanel);
                         try { const c = await client.users.fetch(order.userId); if(c) await c.send(reviewPanel).catch(()=>{}); } catch(e) {}
@@ -2232,7 +2232,7 @@ module.exports = {
                             archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
                                 logger.error('[Ticket Archive] Failed to archive order ticket:', err);
                             });
-                        }, 60000);
+                        }, 10000);
                     } else {
                         // Order telah dihapus secara atomic via findOneAndDelete di atas
                         order.status = 'cancelled';
