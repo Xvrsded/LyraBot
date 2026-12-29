@@ -71,11 +71,13 @@ async function archiveTicketChannel(channel, guild) {
     const staffRoleId = await settingsService.get('staff_role_id');
     const adminRoleId = await settingsService.get('admin_role_id');
     const ownerRoleId = await settingsService.get('owner_role_id');
+    const closeOutcome = ticket.closeOutcome || 'cancelled';
 
     await Ticket.findOneAndUpdate(
         { ticketId: channel.id },
         {
             status: 'closed',
+            closeOutcome,
             closedAt: new Date(),
             archivedAt: new Date(),
             originalParentId: ticket.originalParentId || channel.parentId || null
@@ -121,9 +123,14 @@ async function archiveTicketChannel(channel, guild) {
     );
     await channel.send({
         embeds: [new EmbedBuilder()
-            .setTitle('🔒 Ticket Ditutup')
+            .setTitle(closeOutcome === 'success' ? '✅ Ticket Selesai — Arsip' : '❌ Ticket Dibatalkan — Arsip')
             .setDescription('Ticket ini telah dipindahkan ke arsip. Isi chat tetap tersedia, dan staf dapat membukanya kembali.')
-            .setColor('#ff0000')],
+            .addFields({
+                name: 'Status Ticket',
+                value: closeOutcome === 'success' ? '✅ Sukses — pesanan selesai diproses' : '❌ Dibatalkan',
+                inline: true
+            })
+            .setColor(closeOutcome === 'success' ? '#00ff00' : '#ff0000')],
         components: [reopenRow]
     }).catch(() => {});
 }
@@ -171,7 +178,7 @@ async function reopenTicketChannel(channel, guild) {
 
     await Ticket.findOneAndUpdate(
         { ticketId: channel.id },
-        { status: 'open', reopenedAt: new Date(), closedAt: null, archivedAt: null }
+        { status: 'open', closeOutcome: null, reopenedAt: new Date(), closedAt: null, archivedAt: null }
     );
 
     await channel.send({
@@ -2018,7 +2025,10 @@ module.exports = {
                     const reviewPanel = buildReviewPanel(order.orderId);
                     await interaction.channel.send(reviewPanel);
                     try { const c = await client.users.fetch(order.userId); if(c) await c.send(reviewPanel).catch(()=>{}); } catch(e) {}
-                    await Ticket.findOneAndUpdate({ ticketId: interaction.channel.id }, { status: 'closed' });
+                    await Ticket.findOneAndUpdate(
+                        { ticketId: interaction.channel.id },
+                        { status: 'closed', closeOutcome: 'success' }
+                    );
 
                     setTimeout(() => {
                         archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
@@ -2226,7 +2236,10 @@ module.exports = {
                         const reviewPanel = buildReviewPanel(order.orderId);
                         await interaction.channel.send(reviewPanel);
                         try { const c = await client.users.fetch(order.userId); if(c) await c.send(reviewPanel).catch(()=>{}); } catch(e) {}
-                        await Ticket.findOneAndUpdate({ ticketId: interaction.channel.id }, { status: 'closed' });
+                        await Ticket.findOneAndUpdate(
+                            { ticketId: interaction.channel.id },
+                            { status: 'closed', closeOutcome: 'success' }
+                        );
 
                         setTimeout(() => {
                             archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
@@ -2284,7 +2297,10 @@ module.exports = {
                         }
 
                         await interaction.editReply('❌ Pesanan telah dibatalkan. Tiket ini akan ditutup otomatis dalam 10 detik.');
-                        await Ticket.findOneAndUpdate({ ticketId: interaction.channel.id }, { status: 'closed' });
+                        await Ticket.findOneAndUpdate(
+                            { ticketId: interaction.channel.id },
+                            { status: 'closed', closeOutcome: 'cancelled' }
+                        );
 
                         setTimeout(() => {
                             archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
@@ -2567,7 +2583,10 @@ module.exports = {
                 }
                 activeClosures.add(channelId);
 
-                await Ticket.findOneAndUpdate({ ticketId: channelId }, { status: 'closed' }).catch(() => {});
+                await Ticket.findOneAndUpdate(
+                    { ticketId: channelId },
+                    { status: 'closed', closeOutcome: 'cancelled' }
+                ).catch(() => {});
 
                 let secondsLeft = 60;
                 const countdownEmbed = new EmbedBuilder()

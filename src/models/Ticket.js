@@ -7,6 +7,7 @@ const TicketSchema = new mongoose.Schema({
     productName: { type: String, default: '' },
     orderId: { type: String, default: null }, // Associated Order ID (LB-XXXXXX)
     status: { type: String, enum: ['open', 'closed'], default: 'open' },
+    closeOutcome: { type: String, enum: ['success', 'cancelled'], default: null },
     createdAt: { type: Date, default: Date.now },
     closedAt: { type: Date, default: null },
     reopenedAt: { type: Date, default: null },
