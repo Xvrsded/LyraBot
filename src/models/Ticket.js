@@ -12,7 +12,11 @@ const TicketSchema = new mongoose.Schema({
     closedAt: { type: Date, default: null },
     reopenedAt: { type: Date, default: null },
     originalParentId: { type: String, default: null },
-    archivedAt: { type: Date, default: null }
+    archivedAt: { type: Date, default: null },
+    archiveLogChannelId: { type: String, default: null },
+    archiveLogMessageId: { type: String, default: null },
+    sourceTicketId: { type: String, default: null },
+    reopenedTicketId: { type: String, default: null }
 });
 
 TicketSchema.index({ ownerId: 1, productName: 1, status: 1 });

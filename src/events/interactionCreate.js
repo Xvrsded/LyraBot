@@ -1,4 +1,4 @@
-const { Events, ChannelType, ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder, EmbedBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, StringSelectMenuOptionBuilder } = require('discord.js');
+const { Events, ChannelType, PermissionFlagsBits, AttachmentBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder, EmbedBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, StringSelectMenuOptionBuilder } = require('discord.js');
 const Product = require('../models/Product');
 const Ticket = require('../models/Ticket');
 const Order = require('../models/Order');
@@ -15,7 +15,7 @@ const { getStoreSetting, buildDashboardMessage } = require('../services/storeSer
 const activeClosures = new Set();
 const fs = require('fs');
 const path = require('path');
-const TICKET_ARCHIVE_CATEGORY_ID = '1587059843619885076';
+const TICKET_ARCHIVE_DESTINATION_ID = '1587059843619885076';
 
 async function createQrAttachment() {
     const configService = require('../services/configService');
@@ -59,12 +59,156 @@ function buildReviewPanel(orderId) {
     return { embeds: [embed], components: [row] };
 }
 
+function escapeHtml(value) {
+    return String(value || '').replace(/[&<>"']/g, character => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    })[character]);
+}
+
+async function buildTicketPermissionOverwrites(ticket, guild, archived) {
+    const roleIds = await Promise.all([
+        settingsService.get('staff_role_id'),
+        settingsService.get('admin_role_id'),
+        settingsService.get('owner_role_id')
+    ]);
+    const permissionOverwrites = [
+        { id: guild.roles.everyone.id, deny: ['ViewChannel', 'SendMessages', 'ReadMessageHistory'] },
+        { id: guild.client.user.id, allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory', 'ManageChannels'] }
+    ];
+    const memberPermissions = ['ViewChannel', 'ReadMessageHistory'];
+    if (!archived) memberPermissions.push('SendMessages');
+
+    if (ticket.ownerId) {
+        permissionOverwrites.push({ id: ticket.ownerId, allow: memberPermissions });
+    }
+
+    for (const roleId of new Set(roleIds.filter(Boolean))) {
+        if (roleId === guild.roles.everyone.id || !guild.roles.cache.has(roleId)) {
+            logger.warn(`[Ticket Archive] Skipping invalid configured staff role ${roleId}.`);
+            continue;
+        }
+        permissionOverwrites.push({
+            id: roleId,
+            allow: archived ? ['ViewChannel', 'ReadMessageHistory'] : ['ViewChannel', 'SendMessages', 'ReadMessageHistory'],
+            ...(archived ? { deny: ['SendMessages'] } : {})
+        });
+    }
+    return permissionOverwrites;
+}
+
+async function buildTicketTranscript(channel) {
+    const messages = [];
+    const attachments = [];
+    let before;
+
+    while (true) {
+        const batch = await channel.messages.fetch({ limit: 100, ...(before ? { before } : {}) });
+        if (batch.size === 0) break;
+
+        const batchMessages = [...batch.values()];
+        messages.push(...batchMessages);
+        const oldestMessage = batchMessages.reduce((oldest, message) =>
+            !oldest || message.createdTimestamp < oldest.createdTimestamp ? message : oldest, null);
+        if (batch.size < 100 || !oldestMessage || before === oldestMessage.id) break;
+        before = oldestMessage.id;
+    }
+
+    messages.sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+    let totalAttachmentBytes = 0;
+    const messageHtml = [];
+    for (const message of messages) {
+        const embedText = message.embeds.flatMap(embed => [
+            embed.title,
+            embed.description,
+            ...(embed.fields || []).flatMap(field => [field.name, field.value])
+        ]).filter(Boolean).join('\n');
+        const content = [message.content, embedText].filter(Boolean).join('\n\n');
+        const attachmentHtml = [];
+        let attachmentIndex = 0;
+        for (const attachment of message.attachments.values()) {
+            const parsedUrl = new URL(attachment.url);
+            if (!['cdn.discordapp.com', 'media.discordapp.net'].includes(parsedUrl.hostname)) {
+                throw new Error(`Attachment ${attachment.name || attachment.id} bukan berasal dari Discord CDN.`);
+            }
+            const response = await axios.get(parsedUrl.href, {
+                responseType: 'arraybuffer',
+                timeout: 20000,
+                maxContentLength: 25 * 1024 * 1024
+            });
+            const buffer = Buffer.from(response.data);
+            totalAttachmentBytes += buffer.length;
+            if (totalAttachmentBytes > 50 * 1024 * 1024) {
+                throw new Error('Total attachment transcript melebihi 50 MB.');
+            }
+            const safeFileName = `${message.id}-${attachmentIndex++}-${attachment.name || 'attachment'}`
+                .replace(/[^a-zA-Z0-9._-]/g, '_')
+                .slice(0, 100);
+            attachments.push({ name: safeFileName, buffer });
+            attachmentHtml.push(`<li>Lampiran disimpan sebagai <code>${escapeHtml(safeFileName)}</code></li>`);
+        }
+
+        messageHtml.push(`<article><header><strong>${escapeHtml(message.author.tag)}</strong> <time>${new Date(message.createdTimestamp).toISOString()}</time></header><pre>${escapeHtml(content)}</pre>${attachmentHtml.length ? `<ul>${attachmentHtml.join('')}</ul>` : ''}</article>`);
+    }
+
+    const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ticket ${escapeHtml(channel.name)} transcript</title><style>body{font:14px system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;background:#111827;color:#e5e7eb}article{padding:1rem;margin:1rem 0;background:#1f2937;border-radius:8px}header{color:#93c5fd}time{color:#9ca3af;font-size:.85em}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}a{color:#60a5fa}</style></head><body><h1>Transcript: ${escapeHtml(channel.name)}</h1><p>Channel ID: ${escapeHtml(channel.id)}</p>${messageHtml.join('\n')}</body></html>`;
+    return { html: Buffer.from(html, 'utf8'), attachments };
+}
+
+async function uploadTranscriptAttachments(channel, ticketName, attachments) {
+    const oversizedFile = attachments.find(file => file.buffer.length > 8 * 1024 * 1024);
+    if (oversizedFile) {
+        throw new Error(`Lampiran ${oversizedFile.name} melebihi batas ukuran upload aman 8 MB.`);
+    }
+
+    let batch = [];
+    let batchSize = 0;
+    const maxBatchSize = 8 * 1024 * 1024;
+    const uploadedMessages = [];
+    const uploadBatch = async () => {
+        if (!batch.length) return;
+        const message = await channel.send({
+            content: `Lampiran transcript ticket **${ticketName}**`,
+            files: batch.map(file => new AttachmentBuilder(file.buffer, { name: file.name }))
+        });
+        uploadedMessages.push(message);
+        batch = [];
+        batchSize = 0;
+    };
+
+    try {
+        for (const file of attachments) {
+            if (batch.length >= 10 || batchSize + file.buffer.length > maxBatchSize) {
+                await uploadBatch();
+            }
+            batch.push(file);
+            batchSize += file.buffer.length;
+        }
+        await uploadBatch();
+    } catch (error) {
+        await Promise.all(uploadedMessages.map(message => message.delete().catch(cleanupError => {
+            logger.error('[Ticket Archive] Failed to remove partial transcript attachments:', cleanupError);
+        })));
+        throw error;
+    }
+    return uploadedMessages;
+}
+
+async function removeUploadedTranscriptAttachments(messages) {
+    await Promise.all(messages.map(message => message.delete().catch(error => {
+        logger.error('[Ticket Archive] Failed to remove orphaned transcript attachments:', error);
+    })));
+}
+
 async function archiveTicketChannel(channel, guild) {
     const ticket = await Ticket.findOne({ ticketId: channel.id });
     if (!ticket) throw new Error('Ticket tidak ditemukan di database.');
 
-    const archiveDestination = await guild.channels.fetch(TICKET_ARCHIVE_CATEGORY_ID).catch(error => {
-        throw new Error(`Gagal mengambil tujuan arsip ${TICKET_ARCHIVE_CATEGORY_ID}: ${error.message}`);
+    const archiveDestination = await guild.channels.fetch(TICKET_ARCHIVE_DESTINATION_ID).catch(error => {
+        throw new Error(`Gagal mengambil tujuan arsip ${TICKET_ARCHIVE_DESTINATION_ID}: ${error.message}`);
     });
     const isArchiveCategory = archiveDestination.type === ChannelType.GuildCategory;
     const isArchiveLogChannel = [
@@ -72,52 +216,118 @@ async function archiveTicketChannel(channel, guild) {
         ChannelType.GuildAnnouncement
     ].includes(archiveDestination.type);
     if (!isArchiveCategory && !isArchiveLogChannel) {
-        throw new Error(`Channel ${TICKET_ARCHIVE_CATEGORY_ID} harus berupa kategori atau channel teks.`);
+        throw new Error(`Channel ${TICKET_ARCHIVE_DESTINATION_ID} harus berupa kategori atau channel teks.`);
     }
 
-    const staffRoleId = await settingsService.get('staff_role_id');
-    const adminRoleId = await settingsService.get('admin_role_id');
-    const ownerRoleId = await settingsService.get('owner_role_id');
     const closeOutcome = ticket.closeOutcome || 'cancelled';
     const originalParentId = ticket.originalParentId || channel.parentId || null;
+    const permissionOverwrites = await buildTicketPermissionOverwrites(ticket, guild, true);
 
-    if (!channel.name.endsWith(' (ARSIP)')) {
-        const archivedName = `${channel.name} (ARSIP)`.slice(0, 100);
-        await channel.setName(archivedName).catch(error => {
-            throw new Error(`Gagal mengubah nama ticket: ${error.message}`);
-        });
-    }
-
-    const permissionOverwrites = [
-        { id: guild.roles.everyone.id, deny: ['ViewChannel', 'SendMessages', 'ReadMessageHistory'] },
-        { id: guild.client.user.id, allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory', 'ManageChannels'] }
-    ];
-    if (ticket.ownerId) {
-        permissionOverwrites.push({
-            id: ticket.ownerId,
-            allow: ['ViewChannel', 'ReadMessageHistory'],
-            deny: ['SendMessages']
-        });
-    }
-    const staffRoleIds = new Set([staffRoleId, adminRoleId, ownerRoleId].filter(Boolean));
-    for (const roleId of staffRoleIds) {
-        if (roleId === guild.roles.everyone.id || !guild.roles.cache.has(roleId)) {
-            logger.warn(`[Ticket Archive] Skipping invalid configured staff role ${roleId}.`);
-            continue;
+    if (isArchiveCategory) {
+        if (!channel.name.endsWith(' (ARSIP)')) {
+            await channel.setName(`${channel.name} (ARSIP)`.slice(0, 100));
         }
-        permissionOverwrites.push({
-            id: roleId,
-            allow: ['ViewChannel', 'ReadMessageHistory'],
-            deny: ['SendMessages']
+        await channel.permissionOverwrites.set(permissionOverwrites);
+        if (channel.parentId !== archiveDestination.id) {
+            await channel.setParent(archiveDestination.id, { lockPermissions: false });
+        }
+
+        await Ticket.findOneAndUpdate(
+            { ticketId: channel.id },
+            { status: 'closed', closeOutcome, closedAt: new Date(), archivedAt: new Date(), originalParentId }
+        );
+        await channel.send({
+            embeds: [new EmbedBuilder()
+                .setTitle(closeOutcome === 'success' ? '✅ Ticket Selesai — Arsip' : '❌ Ticket Dibatalkan — Arsip')
+                .setDescription('Ticket dipindahkan ke kategori arsip dalam mode read-only. Riwayat chat tetap tersimpan.')
+                .addFields({
+                    name: 'Status Ticket',
+                    value: closeOutcome === 'success' ? '✅ Sukses — pesanan selesai diproses' : '❌ Dibatalkan',
+                    inline: true
+                })
+                .setColor(closeOutcome === 'success' ? '#00ff00' : '#ff0000')],
+            components: [new ActionRowBuilder().addComponents(
+                new ButtonBuilder()
+                    .setCustomId('ticket_reopen')
+                    .setLabel('Buka Kembali Ticket')
+                    .setEmoji('🔓')
+                    .setStyle(ButtonStyle.Primary)
+            )]
         });
+        return;
     }
-    await channel.permissionOverwrites.set(permissionOverwrites).catch(error => {
-        throw new Error(`Gagal mengunci permission ticket: ${error.message}`);
-    });
-    if (isArchiveCategory && channel.parentId !== archiveDestination.id) {
-        await channel.setParent(archiveDestination.id, { lockPermissions: false }).catch(error => {
-            throw new Error(`Gagal memindahkan ticket ke kategori arsip: ${error.message}`);
+
+    const everyonePermissions = archiveDestination.permissionsFor(guild.roles.everyone);
+    if (!everyonePermissions || everyonePermissions.has(PermissionFlagsBits.ViewChannel)) {
+        await Ticket.findOneAndUpdate(
+            { ticketId: channel.id },
+            { status: 'open', closeOutcome: null, closedAt: null, archivedAt: null }
+        );
+        throw new Error('Channel log harus privat; batasi View Channel untuk @everyone sebelum mengunggah transcript.');
+    }
+    const [staffRoleId, adminRoleId, ownerRoleId] = await Promise.all([
+        settingsService.get('staff_role_id'),
+        settingsService.get('admin_role_id'),
+        settingsService.get('owner_role_id')
+    ]);
+    const staffRoleIds = new Set([staffRoleId, adminRoleId, ownerRoleId].filter(Boolean));
+    const botRoleIds = new Set(guild.members.me?.roles.cache.keys() || []);
+    const nonStaffViewer = guild.roles.cache.find(role =>
+        role.id !== guild.roles.everyone.id &&
+        !staffRoleIds.has(role.id) &&
+        !botRoleIds.has(role.id) &&
+        !role.permissions.has(PermissionFlagsBits.Administrator) &&
+        archiveDestination.permissionsFor(role)?.has(PermissionFlagsBits.ViewChannel)
+    );
+    if (nonStaffViewer) {
+        await Ticket.findOneAndUpdate(
+            { ticketId: channel.id },
+            { status: 'open', closeOutcome: null, closedAt: null, archivedAt: null }
+        );
+        throw new Error(`Channel log dapat dilihat role non-staff "${nonStaffViewer.name}". Batasi akses transcript hanya untuk staff.`);
+    }
+
+    await channel.permissionOverwrites.set(permissionOverwrites);
+    let transcript;
+    let logMessage;
+    let attachmentMessages = [];
+    try {
+        transcript = await buildTicketTranscript(channel);
+        attachmentMessages = await uploadTranscriptAttachments(archiveDestination, channel.name, transcript.attachments);
+        logMessage = await archiveDestination.send({
+            embeds: [new EmbedBuilder()
+                .setTitle(closeOutcome === 'success' ? '✅ Ticket Selesai' : '❌ Ticket Dibatalkan')
+                .setDescription(`Transcript ticket **${channel.name}** tersimpan sebagai lampiran.`)
+                .addFields(
+                    { name: 'Status', value: closeOutcome === 'success' ? '✅ Sukses' : '❌ Dibatalkan', inline: true },
+                    { name: 'Pemilik ID', value: ticket.ownerId, inline: true },
+                    { name: 'Produk', value: ticket.productName || '-', inline: true },
+                    { name: 'Order ID', value: ticket.orderId ? `\`${ticket.orderId}\`` : '-', inline: true }
+                )
+                .setColor(closeOutcome === 'success' ? '#00ff00' : '#ff0000')
+                .setTimestamp()],
+            files: [new AttachmentBuilder(transcript.html, { name: `ticket-${channel.id}-transcript.html` })],
+            components: [new ActionRowBuilder().addComponents(
+                new ButtonBuilder()
+                    .setCustomId(`ticket_reopen_${channel.id}`)
+                    .setLabel('Buka Kembali')
+                    .setEmoji('🔓')
+                    .setStyle(ButtonStyle.Primary)
+            )],
+            allowedMentions: { users: [] }
         });
+    } catch (error) {
+        await removeUploadedTranscriptAttachments(attachmentMessages);
+        try {
+            await channel.permissionOverwrites.set(await buildTicketPermissionOverwrites(ticket, guild, false));
+            await Ticket.findOneAndUpdate(
+                { ticketId: channel.id },
+                { status: 'open', closeOutcome: null, closedAt: null, archivedAt: null }
+            );
+        } catch (restoreError) {
+            logger.error('[Ticket Archive] Failed to restore ticket after transcript logging failed:', restoreError);
+        }
+        throw new Error(`Transcript/log gagal dibuat; channel ticket lama dipertahankan. ${error.message}`);
     }
 
     await Ticket.findOneAndUpdate(
@@ -127,67 +337,21 @@ async function archiveTicketChannel(channel, guild) {
             closeOutcome,
             closedAt: new Date(),
             archivedAt: new Date(),
-            originalParentId
+            originalParentId,
+            archiveLogChannelId: archiveDestination.id,
+            archiveLogMessageId: logMessage.id
         }
     );
-
-    const reopenRow = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-            .setCustomId('ticket_reopen')
-            .setLabel('Buka Kembali Ticket')
-            .setEmoji('🔓')
-            .setStyle(ButtonStyle.Primary)
-    );
-    await channel.send({
-        embeds: [new EmbedBuilder()
-            .setTitle(closeOutcome === 'success' ? '✅ Ticket Selesai — Arsip' : '❌ Ticket Dibatalkan — Arsip')
-            .setDescription(isArchiveCategory
-                ? 'Ticket ini telah dipindahkan ke kategori arsip. Isi chat tetap tersedia, dan staf dapat membukanya kembali.'
-                : `Ticket ini dikunci sebagai arsip. Isi chat tetap tersedia; ringkasan log dan tombol reopen ada di <#${archiveDestination.id}>.`)
-            .addFields({
-                name: 'Status Ticket',
-                value: closeOutcome === 'success' ? '✅ Sukses — pesanan selesai diproses' : '❌ Dibatalkan',
-                inline: true
-            })
-            .setColor(closeOutcome === 'success' ? '#00ff00' : '#ff0000')],
-        components: [reopenRow]
+    await channel.delete('Ticket transcript saved to the staff ticket log').catch(error => {
+        throw new Error(`Transcript tersimpan, tetapi channel ticket lama gagal dihapus: ${error.message}`);
     });
-
-    if (isArchiveLogChannel) {
-        const logRow = new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-                .setCustomId(`ticket_reopen_${channel.id}`)
-                .setLabel('Buka Kembali')
-                .setEmoji('🔓')
-                .setStyle(ButtonStyle.Primary),
-            new ButtonBuilder()
-                .setLabel('Lihat Ticket')
-                .setStyle(ButtonStyle.Link)
-                .setURL(channel.url)
-        );
-        await archiveDestination.send({
-            embeds: [new EmbedBuilder()
-                .setTitle(closeOutcome === 'success' ? '✅ Ticket Selesai' : '❌ Ticket Dibatalkan')
-                .setDescription(`Ticket arsip: <#${channel.id}>`)
-                .addFields(
-                    { name: 'Status', value: closeOutcome === 'success' ? '✅ Sukses' : '❌ Dibatalkan', inline: true },
-                    { name: 'Pemilik', value: `<@${ticket.ownerId}>`, inline: true },
-                    { name: 'Produk', value: ticket.productName || '-', inline: true },
-                    { name: 'Order ID', value: ticket.orderId ? `\`${ticket.orderId}\`` : '-', inline: true }
-                )
-                .setColor(closeOutcome === 'success' ? '#00ff00' : '#ff0000')
-                .setTimestamp()],
-            components: [logRow],
-            allowedMentions: { users: [] }
-        });
-    }
 }
 
 function reportTicketArchiveFailure(interaction, context, error) {
     logger.error(`[Ticket Archive] ${context}`, error);
     const detail = error?.message || String(error);
     interaction.followUp({
-        content: `⚠️ Ticket gagal diarsipkan: ${detail.slice(0, 1200)}\nPastikan bot memiliki izin Manage Channels dan Manage Roles.`,
+        content: `⚠️ Ticket gagal diarsipkan: ${detail.slice(0, 1700)}`,
         ephemeral: true
     }).catch(followUpError => {
         logger.error('[Ticket Archive] Failed to notify the user about the archive failure:', followUpError);
@@ -197,43 +361,25 @@ function reportTicketArchiveFailure(interaction, context, error) {
 async function reopenTicketChannel(channel, guild) {
     const ticket = await Ticket.findOne({ ticketId: channel.id });
     if (!ticket) throw new Error('Ticket tidak ditemukan di database.');
+    if (ticket.status !== 'closed') throw new Error('Ticket ini sedang terbuka.');
 
-    const staffRoleId = await settingsService.get('staff_role_id');
-    const adminRoleId = await settingsService.get('admin_role_id');
-    const ownerRoleId = await settingsService.get('owner_role_id');
     const targetCategoryId = ticket.originalParentId
-        || await settingsService.get('global_ticket_category_id')
-        || await settingsService.get('channels.ticketArchive');
+        || await settingsService.get('global_ticket_category_id');
     const targetCategory = targetCategoryId
         ? await guild.channels.fetch(targetCategoryId).catch(() => null)
         : null;
+    if (targetCategory && targetCategory.type !== ChannelType.GuildCategory) {
+        throw new Error(`Ticket parent ${targetCategoryId} bukan kategori Discord.`);
+    }
 
     if (channel.name.endsWith(' (ARSIP)')) {
-        await channel.setName(channel.name.slice(0, -' (ARSIP)'.length)).catch(() => {});
+        await channel.setName(channel.name.slice(0, -' (ARSIP)'.length));
     }
     if (targetCategory) {
-        await channel.setParent(targetCategory.id, { lockPermissions: false }).catch(() => {});
+        await channel.setParent(targetCategory.id, { lockPermissions: false });
     }
 
-    const permissionOverwrites = [
-        { id: guild.roles.everyone.id, deny: ['ViewChannel', 'SendMessages', 'ReadMessageHistory'] },
-        { id: guild.members.me.id, allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory', 'ManageChannels'] }
-    ];
-    if (ticket.ownerId) {
-        permissionOverwrites.push({
-            id: ticket.ownerId,
-            allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory']
-        });
-    }
-    for (const roleId of [staffRoleId, adminRoleId, ownerRoleId]) {
-        if (roleId) {
-            permissionOverwrites.push({
-                id: roleId,
-                allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory']
-            });
-        }
-    }
-    await channel.permissionOverwrites.set(permissionOverwrites).catch(() => {});
+    await channel.permissionOverwrites.set(await buildTicketPermissionOverwrites(ticket, guild, false));
 
     await Ticket.findOneAndUpdate(
         { ticketId: channel.id },
@@ -256,7 +402,77 @@ async function reopenTicketChannel(channel, guild) {
                 .setEmoji('📦')
                 .setStyle(ButtonStyle.Secondary)
         )]
-    }).catch(() => {});
+    });
+    return channel;
+}
+
+async function reopenTicketFromLog(ticket, guild) {
+    if (ticket.status !== 'closed') {
+        throw new Error('Ticket ini sedang terbuka atau statusnya tidak valid.');
+    }
+
+    const parentId = ticket.originalParentId || await settingsService.get('global_ticket_category_id');
+    const parent = parentId
+        ? await guild.channels.fetch(parentId).catch(() => null)
+        : null;
+    if (parentId && (!parent || parent.type !== ChannelType.GuildCategory)) {
+        throw new Error(`Kategori ticket asal ${parentId} tidak ditemukan atau bukan kategori.`);
+    }
+
+    const productSlug = (ticket.productName || 'ticket')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 20) || 'ticket';
+    const channel = await guild.channels.create({
+        name: `reopen-${productSlug}-${ticket.ownerId.slice(-6)}-${crypto.randomBytes(3).toString('hex')}`.slice(0, 100),
+        type: ChannelType.GuildText,
+        parent: parent?.id || null,
+        permissionOverwrites: await buildTicketPermissionOverwrites(ticket, guild, false)
+    });
+
+    try {
+        await Ticket.create({
+            ticketId: channel.id,
+            ownerId: ticket.ownerId,
+            productId: ticket.productId || null,
+            productName: ticket.productName,
+            orderId: ticket.orderId,
+            status: 'open',
+            originalParentId: parent?.id || null,
+            sourceTicketId: ticket.ticketId
+        });
+        await channel.send({
+            embeds: [new EmbedBuilder()
+                .setTitle('🔓 Ticket Dibuka Kembali')
+                .setDescription('Ticket dibuka kembali sebagai channel baru. Riwayat percakapan sebelumnya tersimpan di arsip staff.')
+                .addFields(
+                    { name: 'Produk', value: ticket.productName || '-', inline: true },
+                    { name: 'Order ID', value: ticket.orderId ? `\`${ticket.orderId}\`` : '-', inline: true }
+                )
+                .setColor('#00ff00')],
+            components: [new ActionRowBuilder().addComponents(
+                new ButtonBuilder()
+                    .setCustomId('ticket_close')
+                    .setLabel('Close Ticket')
+                    .setStyle(ButtonStyle.Danger)
+            )]
+        });
+        await Ticket.findOneAndUpdate(
+            { ticketId: ticket.ticketId },
+            { reopenedAt: new Date(), reopenedTicketId: channel.id }
+        );
+    } catch (error) {
+        await Ticket.deleteOne({ ticketId: channel.id }).catch(cleanupError => {
+            logger.error('[Ticket Reopen] Failed to remove partial reopened ticket record:', cleanupError);
+        });
+        await channel.delete('Failed to reopen archived ticket').catch(cleanupError => {
+            logger.error('[Ticket Reopen] Failed to remove partial reopened channel:', cleanupError);
+        });
+        throw error;
+    }
+
+    return channel;
 }
 
 async function createTicketFromSession(interaction, session, client) {
@@ -2543,16 +2759,43 @@ module.exports = {
                 }
 
                 try {
-                    const targetChannelId = customId === 'ticket_reopen'
-                        ? interaction.channel.id
-                        : customId.slice('ticket_reopen_'.length);
-                    const targetChannel = targetChannelId === interaction.channel.id
-                        ? interaction.channel
-                        : await interaction.guild.channels.fetch(targetChannelId);
-                    if (!targetChannel) throw new Error(`Ticket channel ${targetChannelId} tidak ditemukan.`);
+                    let reopenedChannel;
+                    if (customId === 'ticket_reopen') {
+                        reopenedChannel = await reopenTicketChannel(interaction.channel, interaction.guild);
+                    } else {
+                        const ticketId = customId.slice('ticket_reopen_'.length);
+                        const archivedTicket = await Ticket.findOne({ ticketId });
+                        if (!archivedTicket) throw new Error(`Data ticket ${ticketId} tidak ditemukan.`);
 
-                    await reopenTicketChannel(targetChannel, interaction.guild);
-                    await interaction.editReply({ components: [] }).catch(() => {});
+                        let archivedChannel;
+                        try {
+                            archivedChannel = await interaction.guild.channels.fetch(ticketId);
+                        } catch (fetchError) {
+                            if (fetchError.code !== 10003) throw fetchError;
+                            archivedChannel = null;
+                        }
+                        if (archivedChannel) {
+                            reopenedChannel = await reopenTicketChannel(archivedChannel, interaction.guild);
+                        } else {
+                            reopenedChannel = await reopenTicketFromLog(archivedTicket, interaction.guild);
+                        }
+                    }
+                    const reopenEmbed = interaction.message.embeds[0]
+                        ? EmbedBuilder.from(interaction.message.embeds[0])
+                            .setTitle('🔓 Ticket Dibuka Kembali')
+                            .setDescription(`Ticket baru: <#${reopenedChannel.id}>. Transcript sebelumnya tetap terlampir di log staff.`)
+                        : null;
+                    if (reopenEmbed) {
+                        reopenEmbed.setFields(interaction.message.embeds[0].fields.map(field =>
+                            field.name.toLowerCase().includes('status')
+                                ? { ...field, value: '🔓 Dibuka kembali' }
+                                : field
+                        ));
+                    }
+                    await interaction.editReply({
+                        ...(reopenEmbed ? { embeds: [reopenEmbed] } : {}),
+                        components: []
+                    }).catch(() => {});
                 } catch (err) {
                     logger.error('[Ticket Reopen] Failed to reopen ticket:', err);
                     await interaction.followUp({
