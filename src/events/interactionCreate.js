@@ -17,6 +17,12 @@ const fs = require('fs');
 const path = require('path');
 const TICKET_ARCHIVE_DESTINATION_ID = '1587059843619885076';
 const DELIVERY_FOLLOW_UP_DELAY_MS = 2 * 60 * 1000;
+const TICKET_PAYMENT_NOTICE = [
+    '1. Pembayaran ke QRIS maksimal Rp500.000 sekali bayar. Transaksi di atas Rp500.000 WAJIB split pay atau 1x bayar + biaya 0,35%.',
+    '2. Pembayaran ke GoPay (dari bank/e-wallet lain) WAJIB tambah Rp1.000 ya.',
+    '3. Pastikan nominal pembayaran sudah sesuai dengan total & S&K yang berlaku.',
+    '4. Setelah bayar: kirim bukti SS/foto bayarnya di sini, lalu tunggu Staff konfirmasi.'
+].join('\n');
 
 async function createQrAttachment() {
     const configService = require('../services/configService');
@@ -694,17 +700,7 @@ async function createTicketFromSession(interaction, session, client) {
                     { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
                     { name: '💳 Pembayaran', value: `Silakan lakukan pembayaran sesuai dengan total yang tertera di atas.\n\n🟦 **GoPay**\n\`081393625527\`\n🏦 **BCA**\n\`4561218981\``, inline: false },
                     { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
-                    { 
-                        name: '📝 Catatan Pembayaran', 
-                        value: 
-                            '• Maksimal pembayaran melalui QRIS adalah Rp500.000 untuk setiap transaksi.\n' +
-                            '• Untuk transaksi di atas Rp500.000, silakan lakukan pembayaran lebih dari satu kali, atau gunakan satu kali pembayaran dengan tambahan biaya QRIS sebesar 0,3%.\n' +
-                            '• Apabila melakukan transfer ke GoPay menggunakan Bank atau E-Wallet selain GoPay, akan dikenakan biaya tambahan sebesar Rp1.000 sesuai ketentuan penyedia layanan.\n' +
-                            '• Pastikan nominal pembayaran sesuai dengan total yang tertera pada Ticket.\n' +
-                            '• Setelah pembayaran selesai, kirim bukti transfer langsung pada Ticket ini.\n' +
-                            '• Mohon tunggu hingga Staff memverifikasi pembayaran Anda secara manual.',
-                        inline: false 
-                    }
+                    { name: '<a:wiuwiu:920172869546283018> Wajib Baca Sebelum Bayar', value: TICKET_PAYMENT_NOTICE, inline: false }
                 )
     
                 .setTimestamp();
@@ -761,17 +757,7 @@ async function createTicketFromSession(interaction, session, client) {
                     { name: '━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
                     { name: '💳 Pembayaran', value: `Silakan lakukan pembayaran sesuai dengan total yang tertera di atas.\n\n🟦 **GoPay**\n\`081393625527\`\n🏦 **BCA**\n\`4561218981\``, inline: false },
                     { name: '━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
-                    { 
-                        name: '📝 Catatan Pembayaran', 
-                        value: 
-                            '• Maksimal pembayaran melalui QRIS adalah Rp500.000 untuk setiap transaksi.\n' +
-                            '• Untuk transaksi di atas Rp500.000, silakan lakukan pembayaran lebih dari satu kali, atau gunakan satu kali pembayaran dengan tambahan biaya QRIS sebesar 0,3%.\n' +
-                            '• Apabila melakukan transfer ke GoPay menggunakan Bank atau E-Wallet selain GoPay, akan dikenakan biaya tambahan sebesar Rp1.000 sesuai ketentuan penyedia layanan.\n' +
-                            '• Pastikan nominal pembayaran sesuai dengan total yang tertera pada Ticket.\n' +
-                            '• Setelah pembayaran selesai, kirim bukti transfer langsung pada Ticket ini.\n' +
-                            '• Mohon tunggu hingga Staff memverifikasi pembayaran Anda secara manual.',
-                        inline: false 
-                    }
+                    { name: '<a:wiuwiu:920172869546283018> Wajib Baca Sebelum Bayar', value: TICKET_PAYMENT_NOTICE, inline: false }
                 )
     
                 .setTimestamp();
@@ -823,17 +809,7 @@ async function createTicketFromSession(interaction, session, client) {
                     { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
                     { name: '💳 Pembayaran', value: `Silakan lakukan pembayaran sesuai dengan total yang tertera di atas.\n\n🟦 **GoPay**\n\`081393625527\`\n🏦 **BCA**\n\`4561218981\``, inline: false },
                     { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
-                    { 
-                        name: '📝 Catatan Pembayaran', 
-                        value: 
-                            '• Maksimal pembayaran melalui QRIS adalah Rp500.000 untuk setiap transaksi.\n' +
-                            '• Untuk transaksi di atas Rp500.000, silakan lakukan pembayaran lebih dari satu kali, atau gunakan satu kali pembayaran dengan tambahan biaya QRIS sebesar 0,3%.\n' +
-                            '• Apabila melakukan transfer ke GoPay menggunakan Bank atau E-Wallet selain GoPay, akan dikenakan biaya tambahan sebesar Rp1.000 sesuai ketentuan penyedia layanan.\n' +
-                            '• Pastikan nominal pembayaran sesuai dengan total yang tertera pada Ticket.\n' +
-                            '• Setelah pembayaran selesai, kirim bukti transfer langsung pada Ticket ini.\n' +
-                            '• Mohon tunggu hingga Staff memverifikasi pembayaran Anda secara manual.',
-                        inline: false 
-                    }
+                    { name: '<a:wiuwiu:920172869546283018> Wajib Baca Sebelum Bayar', value: TICKET_PAYMENT_NOTICE, inline: false }
                 )
                 .setColor('#ffaa00')
     
@@ -3504,17 +3480,7 @@ module.exports = {
                                 { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
                                 { name: '💳 Pembayaran', value: `Silakan lakukan pembayaran sesuai dengan total yang tertera di atas.\n\n🟦 **GoPay**\n\`081393625527\``, inline: false },
                                 { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
-                                { 
-                                    name: '📝 Catatan Pembayaran', 
-                                    value: 
-                                        '• Maksimal pembayaran melalui QRIS adalah Rp500.000 untuk setiap transaksi.\n' +
-                                        '• Untuk transaksi di atas Rp500.000, silakan lakukan pembayaran lebih dari satu kali, atau gunakan satu kali pembayaran dengan tambahan biaya QRIS sebesar 0,3%.\n' +
-                                        '• Apabila melakukan transfer ke GoPay menggunakan Bank atau E-Wallet selain GoPay, akan dikenakan biaya tambahan sebesar Rp1.000 sesuai ketentuan penyedia layanan.\n' +
-                                        '• Pastikan nominal pembayaran sesuai dengan total yang tertera pada Ticket.\n' +
-                                        '• Setelah pembayaran selesai, kirim bukti transfer langsung pada Ticket ini.\n' +
-                                        '• Bot akan mendeteksi bukti pembayaran secara otomatis.',
-                                    inline: false 
-                                }
+                                { name: '<a:wiuwiu:920172869546283018> Wajib Baca Sebelum Bayar', value: TICKET_PAYMENT_NOTICE, inline: false }
                             )
 
                             .setTimestamp();
@@ -3538,17 +3504,7 @@ module.exports = {
                                 { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
                                 { name: '💳 Pembayaran', value: `Silakan lakukan pembayaran sesuai dengan total yang tertera di atas.\n\n🟦 **GoPay**\n\`081393625527\``, inline: false },
                                 { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
-                                { 
-                                    name: '📝 Catatan Pembayaran', 
-                                    value: 
-                                        '• Maksimal pembayaran melalui QRIS adalah Rp500.000 untuk setiap transaksi.\n' +
-                                        '• Untuk transaksi di atas Rp500.000, silakan lakukan pembayaran lebih dari satu kali, atau gunakan satu kali pembayaran dengan tambahan biaya QRIS sebesar 0,3%.\n' +
-                                        '• Apabila melakukan transfer ke GoPay menggunakan Bank atau E-Wallet selain GoPay, akan dikenakan biaya tambahan sebesar Rp1.000 sesuai ketentuan penyedia layanan.\n' +
-                                        '• Pastikan nominal pembayaran sesuai dengan total yang tertera pada Ticket.\n' +
-                                        '• Setelah pembayaran selesai, kirim bukti transfer langsung pada Ticket ini.\n' +
-                                        '• Bot akan mendeteksi bukti pembayaran secara otomatis.',
-                                    inline: false 
-                                }
+                                { name: '<a:wiuwiu:920172869546283018> Wajib Baca Sebelum Bayar', value: TICKET_PAYMENT_NOTICE, inline: false }
                             )
 
                             .setColor('#ffaa00')
@@ -3766,16 +3722,7 @@ module.exports = {
                             .addFields(
                                 { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
                                 { name: '💳 Pembayaran QRIS', value: `Silakan scan QR Code di bawah ini.`, inline: false },
-                                { 
-                                    name: '📝 Syarat & Ketentuan (S&K)', 
-                                    value: 
-                                        '• Maksimal pembayaran melalui QRIS adalah Rp500.000 untuk setiap transaksi.\n' +
-                                        '• Untuk transaksi di atas Rp500.000, silakan lakukan pembayaran lebih dari satu kali, atau gunakan satu kali pembayaran dengan tambahan biaya QRIS sebesar 0,3%.\n' +
-                                        '• Apabila melakukan transfer ke GoPay menggunakan Bank atau E-Wallet selain GoPay, dikenakan biaya tambahan sebesar Rp1.000 sesuai ketentuan penyedia layanan.\n' +
-                                        '• Pastikan nominal pembayaran sesuai dengan tagihan.\n' +
-                                        '• Setelah pembayaran selesai, kirim bukti transfer langsung pada Ticket ini.',
-                                    inline: false 
-                                }
+                                { name: '<a:wiuwiu:920172869546283018> Wajib Baca Sebelum Bayar', value: TICKET_PAYMENT_NOTICE, inline: false }
                             )
 
                             .setColor(warningText ? '#ffcc00' : '#00ff00')
