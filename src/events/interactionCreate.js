@@ -608,6 +608,7 @@ async function createTicketFromSession(interaction, session, client) {
                 selectedRange: session.selectedRange,
                 fee: session.fee
             } : (isGIG ? {
+                gameLink: session.gameLink,
                 gamepassName: session.gamepassName,
                 amount: session.amount,
                 price: session.price,
@@ -787,12 +788,7 @@ async function createTicketFromSession(interaction, session, client) {
         } else {
             ticketEmbed = new EmbedBuilder()
                 .setTitle('🛒 Pesanan LyraBlox')
-                .setDescription(
-                    `Halo <@${interaction.user.id}>,\n\n` +
-                    `Terima kasih telah mempercayai pembelian Robux kepada LyraBlox.\n` +
-                    `Pesanan Anda berhasil dibuat.\n` +
-                    `Silakan lakukan pembayaran sesuai instruksi di bawah ini.\n`
-                )
+                .setDescription(`Halo <@${interaction.user.id}>, pesananmu sudah masuk. Silakan lanjutkan pembayaran sesuai instruksi di bawah.`)
                 .addFields(
                     { name: '📦 Produk', value: productName, inline: true },
                     { name: '🎁 Paket', value: session.isCustom ? 'Custom' : (session.packageLabel || `${session.amount.toLocaleString('id-ID')} Robux`), inline: true },
@@ -2547,6 +2543,13 @@ module.exports = {
                     if (logChannel) {
                         const customer = await client.users.fetch(order.userId).catch(() => null);
                         const avatarURL = customer ? customer.displayAvatarURL({ dynamic: true, size: 256 }) : client.user.defaultAvatarURL;
+                        const gameMapField = interaction.message?.embeds
+                            ?.flatMap(embed => embed.fields || [])
+                            .find(field => /game\s*\/?\s*map/i.test(field.name));
+                        const gameLink = order.details?.gameLink || gameMapField?.value
+                            ?.replace(/^```(?:text)?\r?\n?/i, '')
+                            .replace(/\r?\n?```$/, '')
+                            .trim();
 
                         // Format time in WIB
                         const now = new Date();
@@ -2563,7 +2566,7 @@ module.exports = {
                                 { name: '\u200b', value: '\u200b', inline: true },
                                 { name: '📦 Produk', value: order.productName || 'Robux Via Login', inline: true },
                                 ...(order.productName === 'Gift In Game' ? [
-                                    { name: '🎮 Game', value: order.details?.gameLink || '-', inline: true },
+                                    { name: '🎮 Game', value: gameLink || '-', inline: true },
                                     { name: '🎁 Gamepass', value: order.details?.gamepassName || '-', inline: true },
                                     { name: '💎 Jumlah', value: `${order.details?.amount || 0} Robux`, inline: true },
                                     { name: '💰 Total', value: `Rp ${order.price.toLocaleString('id-ID')}`, inline: true },
@@ -3482,12 +3485,7 @@ module.exports = {
                     } else {
                         ticketEmbed = new EmbedBuilder()
                             .setTitle('🛒 Pesanan LyraBlox')
-                            .setDescription(
-                                `Halo <@${interaction.user.id}>,\n\n` +
-                                `Terima kasih telah mempercayai pembelian Robux kepada LyraBlox.\n` +
-                                `Pesanan Anda berhasil dibuat.\n` +
-                                `Silakan lakukan pembayaran sesuai instruksi di bawah ini.\n`
-                            )
+                            .setDescription(`Halo <@${interaction.user.id}>, pesananmu sudah masuk. Silakan lanjutkan pembayaran sesuai instruksi di bawah.`)
                             .addFields(
                                 { name: '📦 Produk', value: productName, inline: true },
                                 { name: '🎁 Paket', value: `\`${session.isCustom ? 'Custom' : (session.packageLabel || session.amount.toLocaleString('id-ID') + ' Robux')}\``, inline: true },
