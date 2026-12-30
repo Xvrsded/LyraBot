@@ -44,7 +44,7 @@ class PricelistInteractionHandler {
                     `Menu pengaturan daftar harga gamepass dan tombol kategori yang tampil di channel <#1562746683081752648>.\n\n` +
                     `⚡ **Rate Bot Saat Ini:** \`Rp ${rate} / Robux\` *(Harga otomatis dihitung dari rate)*\n\n` +
                     `📁 **Daftar Kategori / Tombol Aktif:**\n${catList}\n\n` +
-                    `Silakan gunakan tombol di bawah untuk menambah kategori, memasukkan item gamepass, atau mengirim panel ke channel.`
+                    `Gunakan **Ubah Rate** untuk memperbarui harga otomatis di pricelist dan order GIG Indo/Global. Harga manual per item tetap dipertahankan.`
                 )
                 .setColor('#3b82f6');
 
@@ -55,6 +55,7 @@ class PricelistInteractionHandler {
             );
 
             const row2 = new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId('pricelist_admin_set_rate').setLabel('⚡ Ubah Rate').setStyle(ButtonStyle.Primary),
                 new ButtonBuilder().setCustomId('pricelist_admin_publish').setLabel('🚀 Kirim / Perbarui Panel ke Channel').setStyle(ButtonStyle.Secondary)
             );
 
@@ -265,6 +266,26 @@ class PricelistInteractionHandler {
                 return interaction.editReply(`❌ Gagal mempublikasikan panel: ${err.message}`);
             }
         }
+
+        if (customId === 'pricelist_admin_set_rate') {
+            if (!this.isAdmin(interaction)) {
+                return interaction.reply({ content: '❌ Anda tidak memiliki izin.', ephemeral: true });
+            }
+
+            const rateInput = new TextInputBuilder()
+                .setCustomId('input_pricelist_rate')
+                .setLabel('Rate Baru (Rupiah per Robux)')
+                .setPlaceholder('Contoh: 90')
+                .setStyle(TextInputStyle.Short)
+                .setMaxLength(6)
+                .setRequired(true);
+            const modal = new ModalBuilder()
+                .setCustomId('modal_pricelist_set_rate')
+                .setTitle('Ubah Rate Pricelist')
+                .addComponents(new ActionRowBuilder().addComponents(rateInput));
+
+            return interaction.showModal(modal);
+        }
     }
 
     /**
@@ -346,6 +367,47 @@ class PricelistInteractionHandler {
      */
     async handleModalSubmit(interaction) {
         const { customId } = interaction;
+
+        if (customId === 'modal_pricelist_set_rate') {
+            await interaction.deferReply({ ephemeral: true });
+
+            if (!this.isAdmin(interaction)) {
+                return interaction.editReply('❌ Anda tidak memiliki izin untuk mengubah rate.');
+            }
+
+            const rateInput = interaction.fields.getTextInputValue('input_pricelist_rate').trim();
+            if (!/^\d+$/.test(rateInput) || Number(rateInput) <= 0) {
+                return interaction.editReply('❌ Rate harus berupa angka bulat lebih besar dari 0.');
+            }
+
+            const rate = Number(rateInput);
+            const configService = require('../services/configService');
+            try {
+                await configService.updateGigRates(
+                    rate,
+                    rate,
+                    interaction.user.username,
+                    interaction.user.id
+                );
+            } catch (err) {
+                logger.error('[PricelistHandler] Error saving rate:', err);
+                return interaction.editReply(`❌ Gagal menyimpan rate: ${err.message}`);
+            }
+
+            try {
+                const result = await pricelistService.publishPanel(interaction.client, '1562746683081752648');
+
+                return interaction.editReply(
+                    `✅ Rate pricelist dan order GIG Indo/Global berhasil diubah menjadi **Rp ${rate} / Robux**.\n` +
+                    `Harga otomatis akan mengikuti rate baru; harga manual per item tetap dipertahankan. Panel diperbarui di <#${result.channelId}>.`
+                );
+            } catch (err) {
+                logger.error('[PricelistHandler] Rate saved but panel refresh failed:', err);
+                return interaction.editReply(
+                    `⚠️ Rate GIG Indo/Global sudah tersimpan sebagai **Rp ${rate} / Robux**, tetapi panel pricelist gagal diperbarui: ${err.message}`
+                );
+            }
+        }
 
         // Admin submits new category creation
         if (customId === 'modal_pricelist_create_cat') {

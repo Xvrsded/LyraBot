@@ -11,7 +11,11 @@ const noblox = require('noblox.js');
 const crypto = require('crypto');
 const axios = require('axios');
 const { getRobloxUserInfo } = require('../services/robloxService');
-const { PAYMENT_NOTICE_TITLE, PAYMENT_NOTICE } = require('../services/ticketPaymentNoticeService');
+const {
+    PAYMENT_NOTICE_TITLE,
+    PAYMENT_NOTICE,
+    BULK_PAYMENT_METHODS
+} = require('../services/ticketPaymentNoticeService');
 const { getStoreSetting, buildDashboardMessage } = require('../services/storeService');
 const activeClosures = new Set();
 const fs = require('fs');
@@ -3714,7 +3718,11 @@ module.exports = {
                             )
                             .addFields(
                                 { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
-                                { name: '💳 Pembayaran QRIS', value: `Silakan scan QR Code di bawah ini.`, inline: false },
+                                {
+                                    name: '💳 Metode Pembayaran',
+                                    value: BULK_PAYMENT_METHODS,
+                                    inline: false
+                                },
                                 { name: PAYMENT_NOTICE_TITLE, value: PAYMENT_NOTICE, inline: false }
                             )
 
