@@ -10,6 +10,8 @@ const TicketSchema = new mongoose.Schema({
     closeOutcome: { type: String, enum: ['success', 'cancelled'], default: null },
     createdAt: { type: Date, default: Date.now },
     closedAt: { type: Date, default: null },
+    scheduledArchiveAt: { type: Date, default: null },
+    archiveAttempts: { type: Number, default: 0 },
     reopenedAt: { type: Date, default: null },
     originalParentId: { type: String, default: null },
     archivedAt: { type: Date, default: null },

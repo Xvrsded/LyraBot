@@ -18,6 +18,7 @@ const {
 } = require('../services/ticketPaymentNoticeService');
 const { getStoreSetting, buildDashboardMessage } = require('../services/storeService');
 const activeClosures = new Set();
+const ticketArchiveTimers = new Map();
 const fs = require('fs');
 const path = require('path');
 const TICKET_ARCHIVE_DESTINATION_ID = '1587059843619885076';
@@ -302,7 +303,15 @@ async function archiveTicketChannel(channel, guild) {
 
         await Ticket.findOneAndUpdate(
             { ticketId: channel.id },
-            { status: 'closed', closeOutcome, closedAt: new Date(), archivedAt: new Date(), originalParentId }
+            {
+                status: 'closed',
+                closeOutcome,
+                closedAt: new Date(),
+                archivedAt: new Date(),
+                scheduledArchiveAt: null,
+                archiveAttempts: 0,
+                originalParentId
+            }
         );
         await channel.send({
             embeds: [new EmbedBuilder()
@@ -327,10 +336,7 @@ async function archiveTicketChannel(channel, guild) {
 
     const everyonePermissions = archiveDestination.permissionsFor(guild.roles.everyone);
     if (!everyonePermissions || everyonePermissions.has(PermissionFlagsBits.ViewChannel)) {
-        await Ticket.findOneAndUpdate(
-            { ticketId: channel.id },
-            { status: 'open', closeOutcome: null, closedAt: null, archivedAt: null }
-        );
+        await restoreTicketAfterArchiveFailure(ticket);
         throw new Error('Channel log harus privat; batasi View Channel untuk @everyone sebelum mengunggah transcript.');
     }
     const [staffRoleId, adminRoleId, ownerRoleId] = await Promise.all([
@@ -348,10 +354,7 @@ async function archiveTicketChannel(channel, guild) {
         archiveDestination.permissionsFor(role)?.has(PermissionFlagsBits.ViewChannel)
     );
     if (nonStaffViewer) {
-        await Ticket.findOneAndUpdate(
-            { ticketId: channel.id },
-            { status: 'open', closeOutcome: null, closedAt: null, archivedAt: null }
-        );
+        await restoreTicketAfterArchiveFailure(ticket);
         throw new Error(`Channel log dapat dilihat role non-staff "${nonStaffViewer.name}". Batasi akses transcript hanya untuk staff.`);
     }
 
@@ -382,10 +385,7 @@ async function archiveTicketChannel(channel, guild) {
         await removeUploadedTranscriptAttachments(attachmentMessages);
         try {
             await channel.permissionOverwrites.set(await buildTicketPermissionOverwrites(ticket, guild, false));
-            await Ticket.findOneAndUpdate(
-                { ticketId: channel.id },
-                { status: 'open', closeOutcome: null, closedAt: null, archivedAt: null }
-            );
+            await restoreTicketAfterArchiveFailure(ticket);
         } catch (restoreError) {
             logger.error('[Ticket Archive] Failed to restore ticket after transcript logging failed:', restoreError);
         }
@@ -399,6 +399,8 @@ async function archiveTicketChannel(channel, guild) {
             closeOutcome,
             closedAt: new Date(),
             archivedAt: new Date(),
+            scheduledArchiveAt: null,
+            archiveAttempts: 0,
             originalParentId,
             archiveLogChannelId: archiveDestination.id,
             archiveLogMessageId: logMessage.id
@@ -409,15 +411,149 @@ async function archiveTicketChannel(channel, guild) {
     });
 }
 
+async function restoreTicketAfterArchiveFailure(ticket) {
+    const scheduledDeliveryArchive = ticket.closeOutcome === 'success' && ticket.scheduledArchiveAt;
+    await Ticket.findOneAndUpdate(
+        { ticketId: ticket.ticketId },
+        scheduledDeliveryArchive
+            ? {
+                status: 'closed',
+                closeOutcome: 'success',
+                closedAt: ticket.closedAt || new Date(),
+                archivedAt: null
+            }
+            : { status: 'open', closeOutcome: null, closedAt: null, archivedAt: null }
+    );
+}
+
 function reportTicketArchiveFailure(interaction, context, error) {
     logger.error(`[Ticket Archive] ${context}`, error);
     const detail = error?.message || String(error);
+    if (!interaction) return;
     interaction.followUp({
         content: `⚠️ Ticket gagal diarsipkan: ${detail.slice(0, 1700)}`,
         ephemeral: true
     }).catch(followUpError => {
         logger.error('[Ticket Archive] Failed to notify the user about the archive failure:', followUpError);
     });
+}
+
+function scheduleTicketArchive(channel, guild, scheduledAt, interaction = null) {
+    const ticketId = channel.id;
+    const previousTimer = ticketArchiveTimers.get(ticketId);
+    if (previousTimer) clearTimeout(previousTimer);
+
+    const delay = Math.min(Math.max(new Date(scheduledAt).getTime() - Date.now(), 0), 2147483647);
+    const timer = setTimeout(async () => {
+        ticketArchiveTimers.delete(ticketId);
+        try {
+            const ticket = await Ticket.findOne({
+                ticketId,
+                status: 'closed',
+                closeOutcome: 'success',
+                archivedAt: null
+            });
+            if (!ticket) return;
+            await archiveTicketChannel(channel, guild);
+        } catch (error) {
+            reportTicketArchiveFailure(interaction, `Failed to archive delivered ticket ${ticketId}:`, error);
+            const retryAt = new Date(Date.now() + 60 * 1000);
+            const updatedTicket = await Ticket.findOneAndUpdate(
+                { ticketId, status: 'closed', closeOutcome: 'success', archivedAt: null },
+                { $set: { scheduledArchiveAt: retryAt }, $inc: { archiveAttempts: 1 } },
+                { new: true }
+            ).catch(updateError => {
+                logger.error(`[Ticket Archive] Failed to schedule retry for ticket ${ticketId}:`, updateError);
+                return null;
+            });
+
+            if (!updatedTicket) return;
+            if (updatedTicket.archiveAttempts < 3) {
+                scheduleTicketArchive(channel, guild, retryAt);
+                return;
+            }
+
+            logger.error(`[Ticket Archive] Automatic retries exhausted for ticket ${ticketId}.`);
+            await channel.send(
+                '⚠️ Ticket belum berhasil masuk ke log arsip setelah beberapa percobaan. Staff perlu memeriksa konfigurasi dan izin channel log.'
+            ).catch(sendError => {
+                logger.error(`[Ticket Archive] Failed to post archive failure notice in ticket ${ticketId}:`, sendError);
+            });
+        }
+    }, delay);
+    ticketArchiveTimers.set(ticketId, timer);
+}
+
+async function recoverScheduledTicketArchives(client) {
+    const scheduledTickets = await Ticket.find({
+        status: 'closed',
+        closeOutcome: 'success',
+        archivedAt: null
+    }).select('ticketId scheduledArchiveAt');
+
+    for (const ticket of scheduledTickets) {
+        const channel = await client.channels.fetch(ticket.ticketId).catch(error => {
+            logger.error(`[Ticket Archive] Failed to fetch scheduled ticket ${ticket.ticketId}:`, error);
+            return null;
+        });
+        if (!channel || !channel.guild) continue;
+
+        const scheduledAt = ticket.scheduledArchiveAt || new Date();
+        if (!ticket.scheduledArchiveAt) {
+            await Ticket.updateOne(
+                { ticketId: ticket.ticketId, status: 'closed', archivedAt: null },
+                { $set: { scheduledArchiveAt: scheduledAt } }
+            );
+        }
+        scheduleTicketArchive(channel, channel.guild, scheduledAt);
+    }
+
+    const potentiallyStuckTickets = await Ticket.find({
+        status: 'open',
+        closeOutcome: null,
+        archivedAt: null,
+        reopenedAt: null
+    }).select('ticketId');
+
+    for (const ticket of potentiallyStuckTickets) {
+        const hasSuccessfulOrder = await Order.exists({ channelId: ticket.ticketId, status: 'success' });
+        const hasActiveOrder = await Order.exists({
+            channelId: ticket.ticketId,
+            status: { $in: ['pending', 'paid'] }
+        });
+        if (!hasSuccessfulOrder || hasActiveOrder) continue;
+
+        const channel = await client.channels.fetch(ticket.ticketId).catch(error => {
+            logger.error(`[Ticket Archive] Failed to fetch possibly stuck ticket ${ticket.ticketId}:`, error);
+            return null;
+        });
+        if (!channel?.messages) continue;
+
+        const recentMessages = await channel.messages.fetch({ limit: 30 }).catch(error => {
+            logger.error(`[Ticket Archive] Failed to inspect possibly stuck ticket ${ticket.ticketId}:`, error);
+            return null;
+        });
+        const hasOrderAgainPanel = recentMessages?.some(message =>
+            message.embeds.some(embed => embed.title === '🛍️ Mau Order Lagi?')
+        );
+        if (!hasOrderAgainPanel) continue;
+
+        const scheduledAt = new Date();
+        const updated = await Ticket.findOneAndUpdate(
+            { ticketId: ticket.ticketId, status: 'open', reopenedAt: null, archivedAt: null },
+            {
+                $set: {
+                    status: 'closed',
+                    closeOutcome: 'success',
+                    closedAt: scheduledAt,
+                    scheduledArchiveAt: scheduledAt,
+                    archiveAttempts: 0
+                }
+            },
+            { new: true }
+        );
+        if (updated) scheduleTicketArchive(channel, channel.guild, scheduledAt);
+    }
 }
 
 async function reopenTicketChannel(channel, guild) {
@@ -445,7 +581,15 @@ async function reopenTicketChannel(channel, guild) {
 
     await Ticket.findOneAndUpdate(
         { ticketId: channel.id },
-        { status: 'open', closeOutcome: null, reopenedAt: new Date(), closedAt: null, archivedAt: null }
+        {
+            status: 'open',
+            closeOutcome: null,
+            reopenedAt: new Date(),
+            closedAt: null,
+            archivedAt: null,
+            scheduledArchiveAt: null,
+            archiveAttempts: 0
+        }
     );
 
     await channel.send({
@@ -2627,9 +2771,16 @@ module.exports = {
                     const reviewPanel = buildReviewPanel(order.orderId);
                     await interaction.channel.send(reviewPanel);
                     try { const c = await client.users.fetch(order.userId); if(c) await c.send(reviewPanel).catch(()=>{}); } catch(e) {}
+                    const scheduledArchiveAt = new Date(Date.now() + DELIVERY_FOLLOW_UP_DELAY_MS);
                     await Ticket.findOneAndUpdate(
                         { ticketId: interaction.channel.id },
-                        { status: 'closed', closeOutcome: 'success' }
+                        {
+                            status: 'closed',
+                            closeOutcome: 'success',
+                            closedAt: new Date(),
+                            scheduledArchiveAt,
+                            archiveAttempts: 0
+                        }
                     );
                     await interaction.channel.send(buildOrderAgainPanel()).catch(error => {
                         logger.error('[Order Again] Failed to send post-delivery order options:', error);
@@ -2639,11 +2790,7 @@ module.exports = {
                         `Terima kasih telah berbelanja di LyraBlox.`
                     );
 
-                    setTimeout(() => {
-                        archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
-                            reportTicketArchiveFailure(interaction, 'Failed to archive delivered Vilog ticket:', err);
-                        });
-                    }, DELIVERY_FOLLOW_UP_DELAY_MS);
+                    scheduleTicketArchive(interaction.channel, interaction.guild, scheduledArchiveAt, interaction);
 
                 } catch (err) {
                     logger.error('[InteractionCreate] Error delivering Vilog order:', err);
@@ -2844,20 +2991,23 @@ module.exports = {
                         const reviewPanel = buildReviewPanel(order.orderId);
                         await interaction.channel.send(reviewPanel);
                         try { const c = await client.users.fetch(order.userId); if(c) await c.send(reviewPanel).catch(()=>{}); } catch(e) {}
+                        const scheduledArchiveAt = new Date(Date.now() + DELIVERY_FOLLOW_UP_DELAY_MS);
                         await Ticket.findOneAndUpdate(
                             { ticketId: interaction.channel.id },
-                            { status: 'closed', closeOutcome: 'success' }
+                            {
+                                status: 'closed',
+                                closeOutcome: 'success',
+                                closedAt: new Date(),
+                                scheduledArchiveAt,
+                                archiveAttempts: 0
+                            }
                         );
                         await interaction.channel.send(buildOrderAgainPanel()).catch(error => {
                             logger.error('[Order Again] Failed to send post-delivery order options:', error);
                         });
                         await interaction.channel.send('✅ **Pesanan telah selesai diproses.**');
 
-                        setTimeout(() => {
-                            archiveTicketChannel(interaction.channel, interaction.guild).catch(err => {
-                                reportTicketArchiveFailure(interaction, 'Failed to archive delivered order ticket:', err);
-                            });
-                        }, DELIVERY_FOLLOW_UP_DELAY_MS);
+                        scheduleTicketArchive(interaction.channel, interaction.guild, scheduledArchiveAt, interaction);
                     } else {
                         // Order telah dihapus secara atomic via findOneAndDelete di atas
                         order.status = 'cancelled';
@@ -4891,5 +5041,6 @@ module.exports = {
                 logger.error('[InteractionCreate] Unhandled interaction error:', e);
             }
         }
-    }
+    },
+    recoverScheduledTicketArchives
 };

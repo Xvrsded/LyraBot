@@ -14,6 +14,11 @@ module.exports = {
      */
     execute(client) {
         logger.info(`🤖 Login sebagai ${client.user.tag}`);
+
+        const interactionCreateEvent = require('./interactionCreate');
+        interactionCreateEvent.recoverScheduledTicketArchives(client).catch(err => {
+            logger.error('[Ready Event] Scheduled ticket archive recovery failed:', err);
+        });
         
         // Seed default log channel ID
         const settingsService = require('../services/settingsService');
