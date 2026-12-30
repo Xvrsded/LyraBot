@@ -11,18 +11,13 @@ const noblox = require('noblox.js');
 const crypto = require('crypto');
 const axios = require('axios');
 const { getRobloxUserInfo } = require('../services/robloxService');
+const { PAYMENT_NOTICE_TITLE, PAYMENT_NOTICE } = require('../services/ticketPaymentNoticeService');
 const { getStoreSetting, buildDashboardMessage } = require('../services/storeService');
 const activeClosures = new Set();
 const fs = require('fs');
 const path = require('path');
 const TICKET_ARCHIVE_DESTINATION_ID = '1587059843619885076';
 const DELIVERY_FOLLOW_UP_DELAY_MS = 2 * 60 * 1000;
-const TICKET_PAYMENT_NOTICE = [
-    '1. Pembayaran ke QRIS maksimal Rp500.000 sekali bayar. Transaksi di atas Rp500.000 WAJIB split pay atau 1x bayar + biaya 0,35%.',
-    '2. Pembayaran ke GoPay (dari bank/e-wallet lain) WAJIB tambah Rp1.000 ya.',
-    '3. Pastikan nominal pembayaran sudah sesuai dengan total & S&K yang berlaku.',
-    '4. Setelah bayar: kirim bukti SS/foto bayarnya di sini, lalu tunggu Staff konfirmasi.'
-].join('\n');
 
 async function createQrAttachment() {
     const configService = require('../services/configService');
@@ -700,7 +695,7 @@ async function createTicketFromSession(interaction, session, client) {
                     { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
                     { name: '💳 Pembayaran', value: `Silakan lakukan pembayaran sesuai dengan total yang tertera di atas.\n\n🟦 **GoPay**\n\`081393625527\`\n🏦 **BCA**\n\`4561218981\``, inline: false },
                     { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
-                    { name: '<a:wiuwiu:920172869546283018> Wajib Baca Sebelum Bayar', value: TICKET_PAYMENT_NOTICE, inline: false }
+                    { name: PAYMENT_NOTICE_TITLE, value: PAYMENT_NOTICE, inline: false }
                 )
     
                 .setTimestamp();
@@ -757,7 +752,7 @@ async function createTicketFromSession(interaction, session, client) {
                     { name: '━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
                     { name: '💳 Pembayaran', value: `Silakan lakukan pembayaran sesuai dengan total yang tertera di atas.\n\n🟦 **GoPay**\n\`081393625527\`\n🏦 **BCA**\n\`4561218981\``, inline: false },
                     { name: '━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
-                    { name: '<a:wiuwiu:920172869546283018> Wajib Baca Sebelum Bayar', value: TICKET_PAYMENT_NOTICE, inline: false }
+                    { name: PAYMENT_NOTICE_TITLE, value: PAYMENT_NOTICE, inline: false }
                 )
     
                 .setTimestamp();
@@ -809,7 +804,7 @@ async function createTicketFromSession(interaction, session, client) {
                     { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
                     { name: '💳 Pembayaran', value: `Silakan lakukan pembayaran sesuai dengan total yang tertera di atas.\n\n🟦 **GoPay**\n\`081393625527\`\n🏦 **BCA**\n\`4561218981\``, inline: false },
                     { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
-                    { name: '<a:wiuwiu:920172869546283018> Wajib Baca Sebelum Bayar', value: TICKET_PAYMENT_NOTICE, inline: false }
+                    { name: PAYMENT_NOTICE_TITLE, value: PAYMENT_NOTICE, inline: false }
                 )
                 .setColor('#ffaa00')
     
@@ -3480,7 +3475,7 @@ module.exports = {
                                 { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
                                 { name: '💳 Pembayaran', value: `Silakan lakukan pembayaran sesuai dengan total yang tertera di atas.\n\n🟦 **GoPay**\n\`081393625527\``, inline: false },
                                 { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
-                                { name: '<a:wiuwiu:920172869546283018> Wajib Baca Sebelum Bayar', value: TICKET_PAYMENT_NOTICE, inline: false }
+                                { name: PAYMENT_NOTICE_TITLE, value: PAYMENT_NOTICE, inline: false }
                             )
 
                             .setTimestamp();
@@ -3504,7 +3499,7 @@ module.exports = {
                                 { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
                                 { name: '💳 Pembayaran', value: `Silakan lakukan pembayaran sesuai dengan total yang tertera di atas.\n\n🟦 **GoPay**\n\`081393625527\``, inline: false },
                                 { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
-                                { name: '<a:wiuwiu:920172869546283018> Wajib Baca Sebelum Bayar', value: TICKET_PAYMENT_NOTICE, inline: false }
+                                { name: PAYMENT_NOTICE_TITLE, value: PAYMENT_NOTICE, inline: false }
                             )
 
                             .setColor('#ffaa00')
@@ -3722,7 +3717,7 @@ module.exports = {
                             .addFields(
                                 { name: '━━━━━━━━━━━━━━━━━━━━━━', value: '\u200b', inline: false },
                                 { name: '💳 Pembayaran QRIS', value: `Silakan scan QR Code di bawah ini.`, inline: false },
-                                { name: '<a:wiuwiu:920172869546283018> Wajib Baca Sebelum Bayar', value: TICKET_PAYMENT_NOTICE, inline: false }
+                                { name: PAYMENT_NOTICE_TITLE, value: PAYMENT_NOTICE, inline: false }
                             )
 
                             .setColor(warningText ? '#ffcc00' : '#00ff00')

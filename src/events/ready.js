@@ -56,6 +56,11 @@ module.exports = {
         const verificationService = require('../services/verificationService');
         verificationService.syncPanel(client);
 
+        const ticketPaymentNoticeService = require('../services/ticketPaymentNoticeService');
+        ticketPaymentNoticeService.updateOpenTicketPaymentNotices(client).catch(err => {
+            logger.error('[Ready Event] Open ticket payment notice update failed:', err);
+        });
+
         // Sync MM Rekber Panel
         const mmRekberService = require('../services/mmRekberService');
         mmRekberService.syncMMPanel(client);
