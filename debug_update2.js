@@ -4,7 +4,7 @@ const mongoose = require('mongoose');
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
-client.once('ready', async () => {
+client.once('clientReady', async () => {
     try {
         await mongoose.connect(process.env.MONGO_URI || process.env.MONGODB_URI);
         const panelUpdater = require('./src/modules/adminPanel/services/panelUpdater');

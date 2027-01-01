@@ -16,7 +16,7 @@ async function run() {
         await mongoose.connect(process.env.MONGO_URI);
         console.log('DB connected.');
 
-        client.once('ready', async () => {
+        client.once('clientReady', async () => {
             console.log(`Bot logged in as ${client.user.tag}`);
             
             const activeOrders = await Order.find({ status: { $in: ['pending', 'paid', 'processing'] } });

@@ -63,13 +63,13 @@ Ikuti langkah-langkah di bawah ini untuk menjalankan LyraBot di server Anda send
    npm install
    ```
 
-3. **Konfigurasi Environment (`.env`)**
-   Buat file bernama `.env` di folder utama (satu level dengan `package.json`) dan isi dengan konfigurasi berikut:
+3. **Konfigurasi Environment**
+   Untuk production di HOKAS, masukkan variabel berikut melalui **Manage → Environment Variables**. File `.env` tidak diperlukan untuk deployment. Untuk development lokal, variabel yang sama dapat disediakan melalui environment sistem atau file `.env` lokal (jangan commit file tersebut).
    ```env
    # --- Discord Bot Config ---
    TOKEN=YOUR_DISCORD_BOT_TOKEN
    CLIENT_ID=YOUR_BOT_CLIENT_ID
-   GUILD_ID=YOUR_SERVER_ID
+   GUILD_ID=YOUR_SERVER_ID # opsional
 
    # --- Database Config ---
    MONGO_URI=YOUR_MONGODB_URI
@@ -89,9 +89,11 @@ Ikuti langkah-langkah di bawah ini untuk menjalankan LyraBot di server Anda send
    - **`GROUP_ID`**: ID Grup Roblox Anda. Buka halaman grup di Roblox, lalu lihat angka pada URL browser Anda (contoh: `roblox.com/groups/1234567/...` maka ID-nya adalah `1234567`).
    - **`ELIGIBLE_ROLE_ID`**: ID Role Discord yang akan diberikan kepada member (misalnya setelah verifikasi). Di pengaturan Server Discord, masuk ke tab *Roles*, klik kanan pada role yang diinginkan lalu pilih **Copy Role ID**.
 
+   `TOKEN`, `CLIENT_ID`, dan `MONGO_URI` wajib tersedia. Jika ada yang belum diatur, bot akan menyebut nama variabel yang hilang tanpa menampilkan nilainya. Nilai environment yang diberikan oleh hosting selalu diprioritaskan daripada `.env` lokal.
+
 4. **Jalankan Bot**
    ```bash
-   npm start
+   npm run bot
    ```
    *Bot akan mulai berjalan dan terhubung ke Discord serta MongoDB.*
 

@@ -6,10 +6,10 @@ const axios = require('axios');
 const jwt = require('jsonwebtoken');
 const logger = require('../../utils/logger');
 
-const CLIENT_ID = process.env.DISCORD_CLIENT_ID || 'mock_client_id';
-const CLIENT_SECRET = process.env.DISCORD_CLIENT_SECRET || 'mock_client_secret';
+const CLIENT_ID = process.env.DISCORD_CLIENT_ID;
+const CLIENT_SECRET = process.env.DISCORD_CLIENT_SECRET;
 const REDIRECT_URI = process.env.DISCORD_REDIRECT_URI || 'http://localhost:3000/api/v1/dashboard/auth/discord/callback';
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-jwt-secret-change-in-production';
+const JWT_SECRET = process.env.JWT_SECRET;
 
 class DashboardOAuthManager {
     /**

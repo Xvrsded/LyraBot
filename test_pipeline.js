@@ -6,7 +6,7 @@ const client = new Client({
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent]
 });
 
-client.once('ready', async () => {
+client.once('clientReady', async () => {
     console.log('Test client ready');
     const owoIntegrationService = require('./src/services/owoIntegrationService');
     const eventBus = require('./src/services/eventBus');

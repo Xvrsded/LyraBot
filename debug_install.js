@@ -6,7 +6,7 @@ const client = new Client({
     intents: [GatewayIntentBits.Guilds]
 });
 
-client.once('ready', async () => {
+client.once('clientReady', async () => {
     console.log(`[Debug] Logged in as ${client.user.tag}`);
     try {
         await mongoose.connect(process.env.MONGO_URI || process.env.MONGODB_URI);

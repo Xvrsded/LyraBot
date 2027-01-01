@@ -15,7 +15,7 @@ async function run() {
     await client.login(process.env.TOKEN);
     console.log('Bot logged in, waiting for ready event...');
 
-    await new Promise(resolve => client.once('ready', resolve));
+    await new Promise(resolve => client.once('clientReady', resolve));
     console.log('Bot is ready!');
 
     const guild = await client.guilds.fetch(process.env.GUILD_ID || '1094611330603946054').catch(()=>null) 

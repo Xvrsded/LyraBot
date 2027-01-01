@@ -85,7 +85,7 @@ const requireAuth = (req, res, next) => {
     }
     const token = authHeader.slice(7);
     try {
-        const payload = require('jsonwebtoken').verify(token, process.env.JWT_SECRET || 'dev-jwt-secret-change-in-production');
+        const payload = require('jsonwebtoken').verify(token, process.env.JWT_SECRET);
         req.user = payload;
         next();
     } catch (err) {

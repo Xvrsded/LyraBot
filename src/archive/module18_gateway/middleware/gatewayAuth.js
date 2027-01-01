@@ -6,8 +6,8 @@
 const jwt = require('jsonwebtoken');
 const logger = require('../../utils/logger');
 
-const MASTER_KEY = process.env.API_MASTER_KEY || 'dev-master-key-change-in-production';
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-jwt-secret-change-in-production';
+const MASTER_KEY = process.env.API_MASTER_KEY;
+const JWT_SECRET = process.env.JWT_SECRET;
 const BOT_TOKEN = process.env.TOKEN || '';
 
 /**

@@ -1,5 +1,16 @@
-require('dotenv').config();
-const { Client, GatewayIntentBits, Collection, Partials } = require('discord.js');
+if (process.env.NODE_ENV !== 'production') {
+    require('dotenv').config({ quiet: true, override: false });
+}
+
+const requiredEnv = ['TOKEN', 'CLIENT_ID', 'MONGO_URI'];
+const missingEnv = requiredEnv.filter(name => !process.env[name] || !process.env[name].trim());
+
+if (missingEnv.length > 0) {
+    console.error(`[CONFIG] Missing required environment variable(s): ${missingEnv.join(', ')}. Configure them in HOKAS Manage or your local environment.`);
+    process.exit(1);
+}
+
+const { Client, Events, GatewayIntentBits, Collection, Partials } = require('discord.js');
 const mongoose = require('mongoose');
 const { loadEvents } = require('./handlers/eventHandler');
 const { loadCommands } = require('./handlers/commandHandler');
@@ -64,7 +75,7 @@ mongoose.connect(process.env.MONGO_URI, { family: 4, serverSelectionTimeoutMS: 6
         }
     })
     .catch(err => {
-        console.error('[ERROR] MongoDB Connection Error:', err);
+        console.error(`[ERROR] MongoDB connection failed (${err.name}). Check MONGO_URI, network access, and database credentials.`);
     });
 
 console.log('[BOOT] Loading events...');
@@ -75,7 +86,7 @@ loadCommands(client).then(() => {
     console.log('[BOOT] Commands synchronized.');
 });
 
-client.once('ready', () => {
+client.once(Events.ClientReady, () => {
     logger.setClient(client);
     console.log(`[DISCORD] Logged in as ${client.user.tag}`);
     console.log('[READY] LyraBot is ready.');

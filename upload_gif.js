@@ -4,7 +4,7 @@ const fs = require('fs');
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
-client.on('ready', async () => {
+client.on('clientReady', async () => {
     try {
         const channel = await client.channels.fetch('1517637984705319033'); // Log channel
         const attachment = new AttachmentBuilder('WinterStore.gif');
